@@ -1,0 +1,3 @@
+# Vite build output
+dist/
+node_modules/

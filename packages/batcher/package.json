@@ -1,0 +1,29 @@
+{
+  "name": "@midnight-preorder/batcher",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./batcher.dev.ts"
+  },
+  "scripts": {
+    "start": "bun run batcher.dev.ts",
+    "start:mainnet": "bun run batcher.mainnet.ts",
+    "settle:demo": "bun run settle-demo.ts",
+    "measure": "bun run measure-block-ceiling.ts",
+    "measure-settle": "bun run measure-settle-cost.ts"
+  },
+  "dependencies": {
+    "@effectstream/batcher-sdk": "0.100.17",
+    "@effectstream/midnight-contracts": "0.100.17",
+    "@effectstream/utils": "0.100.17",
+    "@midnight-preorder/contract-preorder": "workspace:*",
+    "@midnight-ntwrk/compact-runtime": "0.15.0",
+    "@midnight-ntwrk/compact-js": "2.5.0",
+    "@midnight-ntwrk/ledger-v8": "8.0.3",
+    "@midnight-ntwrk/midnight-js-contracts": "4.0.4",
+    "@midnight-ntwrk/midnight-js-network-id": "4.0.4",
+    "@midnight-ntwrk/onchain-runtime-v3": "3.0.0",
+    "effection": "^3.5.0"
+  }
+}
