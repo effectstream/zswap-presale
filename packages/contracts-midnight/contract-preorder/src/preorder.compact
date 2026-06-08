@@ -1,0 +1,152 @@
+// SPDX-License-Identifier: MIT
+pragma language_version >= 0.18.0;
+
+import CompactStandardLibrary;
+
+/**
+ * @title PreorderSettlement
+ * @description Atomic "mint + ZSwap + deposit" preorder settlement.
+ *
+ * A campaign sells `targetTickets` shielded tickets at a fixed `price` (NIGHT per
+ * ticket). Buyers build *unbalanced* ZSwap offers off-chain (NIGHT input +, a
+ * self-addressed ticket output - in color `tokenType(domainSep, this)`). An owner
+ * holding NO NIGHT (only DUST for fees) settles a batch of those offers in ONE
+ * transaction by calling `settle(totalToken, totalNight)`, which:
+ *   1. flat-mints `totalToken` tickets (kernel.mintShielded — no output created;
+ *      the buyers' own self-addressed outputs consume the minted supply), and
+ *   2. receives `totalNight` NIGHT into the contract vault (receiveShielded).
+ *
+ * The ledger forces  Σ buyer ticket outputs == totalToken  and
+ * Σ buyer NIGHT inputs == totalNight  (else the tx is unbalanced and rejected);
+ * this circuit forces  totalNight == price * totalToken. So every buyer provably
+ * gets exactly the tickets they paid for, the contract banks the NIGHT, and the
+ * owner funds nothing but DUST — all atomically, or the whole batch fails.
+ *
+ * This is the on-chain half of the mechanism proven at the ledger level in
+ * atomic-settlement-TEST-PLAN.md (H1: deltas net in segment 0; H2: owner needs no
+ * NIGHT; H3: it only nets when both sides share a segment).
+ */
+
+export enum Status { open, complete, failed }
+
+// ── Campaign configuration (set at deploy via constructor) ──
+export ledger price: Uint<64>;          // NIGHT per 1 ticket
+export ledger domainSep: Bytes<32>;     // ticket token domain separator
+export ledger targetTickets: Uint<64>;  // N — total tickets the campaign sells
+
+// ── Running campaign state (public, indexed by the sync node) ──
+export ledger status: Status;
+export ledger ticketsMinted: Uint<64>;    // Σ tickets minted across all settlements
+export ledger nightReceived: Uint<128>;   // Σ NIGHT banked across all settlements
+export ledger settlements: Counter;        // number of batch settlements applied
+export ledger nightVault: QualifiedShieldedCoinInfo;  // the banked NIGHT (vault)
+export ledger vaultInit: Boolean;
+
+// ── Redemption (phase 2: ticket → token, only once COMPLETE) ──
+export ledger tokenDomainSep: Bytes<32>;   // token domain sep; token color = tokenType(tokenDomainSep, this)
+export ledger ticketsRedeemed: Uint<64>;   // Σ tickets redeemed for tokens
+
+// ── Human-readable names (set once at deploy; self-describing to any reader) ──
+// The campaign carries the names of what it sells so any actor reading the
+// contract knows them without out-of-band config (e.g. "Ticket-Batata" / "Batata").
+export ledger ticketName: Opaque<"string">;  // name of the ticket the buyer receives
+export ledger tokenName: Opaque<"string">;   // name of the token tickets redeem into
+
+constructor(
+  initPrice: Uint<64>,
+  initDomain: Bytes<32>,
+  initTarget: Uint<64>,
+  initTokenDomain: Bytes<32>,
+  initTicketName: Opaque<"string">,
+  initTokenName: Opaque<"string">,
+) {
+  price = disclose(initPrice);
+  domainSep = disclose(initDomain);
+  targetTickets = disclose(initTarget);
+  tokenDomainSep = disclose(initTokenDomain);
+  ticketName = disclose(initTicketName);
+  tokenName = disclose(initTokenName);
+  status = Status.open;
+  ticketsMinted = 0;
+  nightReceived = 0;
+  ticketsRedeemed = 0;
+  vaultInit = false;
+}
+
+/**
+ * The ONE atomic batch settlement. `totalToken` = Σ tickets across this batch's
+ * buyers; `totalNight` = Σ NIGHT across this batch's buyers. Mint + receipt live in
+ * the single guaranteed transcript (segment 0); the owner merges the buyers'
+ * pure-ZSwap offers into the same tx so every delta nets there.
+ */
+export circuit settle(totalToken: Uint<64>, totalNight: Uint<64>): [] {
+  assert(status == Status.open, "settle: campaign not open");
+
+  // On-chain price enforcement (the ledger pins totalToken/totalNight to the real
+  // buyer coins; this pins the ratio). Multiply in Field to avoid Uint<128> overflow.
+  assert(
+    (disclose(totalNight) as Field) == (price as Field) * (disclose(totalToken) as Field),
+    "settle: NIGHT paid != price * tickets minted"
+  );
+  // Never oversell the campaign. ticketsMinted + totalToken are both <= 2^64, so the
+  // sum fits Uint<128>; the result cast silences the conservative overflow check.
+  assert(
+    ((ticketsMinted as Uint<128>) + (disclose(totalToken) as Uint<128>)) as Uint<128> <= (targetTickets as Uint<128>),
+    "settle: would oversell campaign target"
+  );
+
+  // (1) Flat-mint the aggregate ticket supply. No output is created here — each
+  //     buyer's own self-addressed output consumes a share of this minted +amount.
+  kernel.mintShielded(domainSep, disclose(totalToken));
+
+  // (2) Receive the aggregate NIGHT into the contract, then persist it in the vault.
+  const nightCoin = ShieldedCoinInfo {
+    nonce: evolveNonce(ticketsMinted as Uint<128>, nativeToken()),
+    color: nativeToken(),
+    value: disclose(totalNight) as Uint<128>
+  };
+  receiveShielded(nightCoin);
+  if (!vaultInit) {
+    nightVault.writeCoin(nightCoin, right<ZswapCoinPublicKey, ContractAddress>(kernel.self()));
+    vaultInit = true;
+  } else {
+    nightVault.writeCoin(
+      mergeCoinImmediate(nightVault, nightCoin),
+      right<ZswapCoinPublicKey, ContractAddress>(kernel.self()));
+  }
+
+  // (3) Advance campaign counters; flip to COMPLETE once the target is reached.
+  ticketsMinted = (ticketsMinted + disclose(totalToken)) as Uint<64>;
+  nightReceived = (nightReceived + (disclose(totalNight) as Uint<128>)) as Uint<128>;
+  settlements.increment(1);
+  if (ticketsMinted >= targetTickets) {
+    status = Status.complete;
+  }
+}
+
+/**
+ * Phase-2 redemption (only once the campaign is COMPLETE). Mirrors `settle` with
+ * NIGHT→ticket and ticket→token: buyers return tickets (ticket inputs) and self-address
+ * a token output; the contract absorbs the tickets (receiveShielded) and flat-mints the
+ * tokens 1:1 (kernel.mintShielded). Merged into ONE guaranteed-segment tx, exactly like
+ * settle, so every leg nets in segment 0:
+ *   ticket: +Σ buyer ticket inputs − totalTicket (received by contract) = 0
+ *   token:  +totalTicket (minted)  − Σ buyer token outputs             = 0
+ */
+export circuit redeem(totalTicket: Uint<64>): [] {
+  assert(status == Status.complete, "redeem: campaign not complete");
+
+  // (1) Receive the returned tickets into the contract (buyers' ticket inputs net this).
+  const ticketCoin = ShieldedCoinInfo {
+    nonce: evolveNonce(ticketsRedeemed as Uint<128>, tokenType(domainSep, kernel.self())),
+    color: tokenType(domainSep, kernel.self()),
+    value: disclose(totalTicket) as Uint<128>
+  };
+  receiveShielded(ticketCoin);
+
+  // (2) Flat-mint the redeemed tokens 1:1 (buyers' self-addressed token outputs consume this).
+  kernel.mintShielded(tokenDomainSep, disclose(totalTicket));
+
+  // (3) Track redemptions.
+  ticketsRedeemed = (ticketsRedeemed + disclose(totalTicket)) as Uint<64>;
+}

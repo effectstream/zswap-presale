@@ -1,0 +1,295 @@
+/**
+ * server.ts — Fastify HTTP server for the midnight-preorder test harness.
+ *
+ * Drives the full preorder lifecycle (deploy → fund wallets → build offers →
+ * settle → redeem) for many wallets against the live Midnight stack, reusing the
+ * proven gate.ts mechanism (see src/midnight.ts). CORS-enabled JSON API on :3340.
+ *
+ * Run:  bun run packages/harness/server.ts   (or `bun run dev` from packages/harness)
+ */
+
+import "@midnight-ntwrk/onchain-runtime-v3"; // WASM init (must precede SDK use)
+process.env.MIDNIGHT_STORAGE_PASSWORD ??= "YourPasswordMy1!";
+
+// graphql-ws rejects a benign {type:'close'} promise when a subscription socket
+// closes normally; in Bun an unhandled rejection crashes the process. Swallow only
+// those so wallet teardown noise can't kill the server (copied from gate.ts).
+process.on("unhandledRejection", (reason: unknown) => {
+  if (reason && typeof reason === "object" && "type" in reason && (reason as any).type === "close") return;
+  console.error("Unhandled rejection:", reason);
+});
+
+import Fastify from "fastify";
+
+import { store } from "./store.ts";
+import { bus, emit } from "./events.ts";
+import { readContractAddress, bigintJson, decodeNodeRejection, readOnChainCampaign } from "./midnight.ts";
+import { buildState } from "./state.ts";
+import {
+  getMaster,
+  getMasterProviders,
+  createBuyers,
+  fundBuyer,
+  createAndFundBuyers,
+  initFunderPool,
+} from "./wallet-manager.ts";
+import { buildOffers } from "./offer-builder.ts";
+import { settleAll } from "./settle.ts";
+import { redeemAll } from "./redeem.ts";
+import { redeploy } from "./deploy.ts";
+
+const PORT = Number(process.env.PORT ?? 3340);
+
+// JSON serializer that survives bigints anywhere in the payload.
+function send(reply: any, code: number, payload: unknown): void {
+  reply.code(code).header("content-type", "application/json; charset=utf-8").send(bigintJson(payload));
+}
+
+// Serialize all mutating long-ops (deploy/fund/settle/redeem) — they share the
+// master wallet's coin selection, which races the chain if run concurrently
+// (stale view → apparent double-spend → node rejection). Reads (/api/state,
+// /api/events, /api/wallets create) are NOT gated.
+let chain: Promise<unknown> = Promise.resolve();
+function serialize<T>(fn: () => Promise<T>): Promise<T> {
+  const next = chain.then(fn, fn);
+  // keep the chain alive even if a step rejects
+  chain = next.then(
+    () => undefined,
+    () => undefined,
+  );
+  return next;
+}
+
+const app = Fastify({
+  logger: false,
+  // Long ops (fund/settle/redeem) hold the request open while proving + syncing.
+  requestTimeout: 0,
+  bodyLimit: 5 * 1024 * 1024,
+});
+
+// ── CORS (manual; no plugin dependency) ──
+app.addHook("onRequest", async (req, reply) => {
+  reply.header("access-control-allow-origin", "*");
+  reply.header("access-control-allow-methods", "GET,POST,OPTIONS");
+  reply.header("access-control-allow-headers", "content-type");
+  if (req.method === "OPTIONS") {
+    reply.code(204).send();
+  }
+});
+
+// ────────────────────────────────────────────────────────────────────────────
+// GET /api/state — fast snapshot (cached + fresh on-chain campaign)
+// ────────────────────────────────────────────────────────────────────────────
+app.get("/api/state", async (req, reply) => {
+  const refresh = (req.query as any)?.refresh !== "false";
+  const state = await buildState(refresh);
+  send(reply, 200, state);
+});
+
+// ────────────────────────────────────────────────────────────────────────────
+// GET /api/events — SSE progress stream
+// ────────────────────────────────────────────────────────────────────────────
+app.get("/api/events", (req, reply) => {
+  reply.raw.writeHead(200, {
+    "content-type": "text/event-stream",
+    "cache-control": "no-cache",
+    connection: "keep-alive",
+    "access-control-allow-origin": "*",
+  });
+  reply.raw.write(`event: ready\ndata: ${JSON.stringify({ type: "ready", msg: "connected" })}\n\n`);
+
+  const unsub = bus.subscribe((e) => {
+    try {
+      reply.raw.write(`data: ${bigintJson(e)}\n\n`);
+    } catch {
+      /* client gone */
+    }
+  });
+
+  // keep-alive ping
+  const ping = setInterval(() => {
+    try {
+      reply.raw.write(`: ping\n\n`);
+    } catch {
+      /* ignore */
+    }
+  }, 15_000);
+
+  req.raw.on("close", () => {
+    clearInterval(ping);
+    unsub();
+  });
+});
+
+// ────────────────────────────────────────────────────────────────────────────
+// POST /api/deploy {price?, target?, ticketName?, tokenName?} — redeploy a fresh campaign
+// ────────────────────────────────────────────────────────────────────────────
+app.post("/api/deploy", async (req, reply) => {
+  const body = (req.body as any) ?? {};
+  const price = body.price !== undefined ? BigInt(body.price) : undefined;
+  const target = body.target !== undefined ? BigInt(body.target) : undefined;
+  const ticketName = typeof body.ticketName === "string" ? body.ticketName : undefined;
+  const tokenName = typeof body.tokenName === "string" ? body.tokenName : undefined;
+  try {
+    const result = await serialize(async () => {
+      const r = await redeploy({ price, target, ticketName, tokenName });
+      // warm the master + campaign cache for the new address
+      await getMaster();
+      await buildState(true);
+      return r;
+    });
+    send(reply, 200, result);
+  } catch (e) {
+    handleError(reply, e, "deploy");
+  }
+});
+
+// ────────────────────────────────────────────────────────────────────────────
+// POST /api/wallets {count?, label?} — create buyer wallets (no funding)
+// ────────────────────────────────────────────────────────────────────────────
+app.post("/api/wallets", async (req, reply) => {
+  const body = (req.body as any) ?? {};
+  const count = Number(body.count ?? 1);
+  const label = body.label ?? "buyer";
+  try {
+    const created = await createBuyers(count, label);
+    send(reply, 200, {
+      wallets: created.map((w) => ({ id: w.id, label: w.label, shieldedAddress: w.shieldedAddress })),
+    });
+  } catch (e) {
+    handleError(reply, e, "wallets");
+  }
+});
+
+// ────────────────────────────────────────────────────────────────────────────
+// POST /api/wallets/:id/fund {night} — fund a single buyer
+// ────────────────────────────────────────────────────────────────────────────
+app.post("/api/wallets/:id/fund", async (req, reply) => {
+  const id = (req.params as any).id;
+  const body = (req.body as any) ?? {};
+  const night = BigInt(body.night);
+  const rec = store.walletById(id);
+  if (!rec) return send(reply, 404, { error: `no wallet ${id}` });
+  try {
+    await serialize(() => fundBuyer(rec, night));
+    send(reply, 200, { id: rec.id, fundedNight: rec.fundedNight, night });
+  } catch (e) {
+    handleError(reply, e, "fund");
+  }
+});
+
+// ────────────────────────────────────────────────────────────────────────────
+// POST /api/wallets/batch {count, minTickets, maxTickets} — create + fund N buyers
+// ────────────────────────────────────────────────────────────────────────────
+app.post("/api/wallets/batch", async (req, reply) => {
+  const body = (req.body as any) ?? {};
+  const count = Number(body.count ?? 1);
+  const minTickets = Number(body.minTickets ?? 1);
+  const maxTickets = Number(body.maxTickets ?? minTickets);
+  try {
+    const providers = await getMasterProviders();
+    const created = await serialize(async () => {
+      const campaign = await readOnChainCampaign(providers, store.contractAddress);
+      if (!campaign) throw new Error("could not read on-chain campaign (is the contract deployed?)");
+      return createAndFundBuyers(count, minTickets, maxTickets, campaign.price);
+    });
+    send(reply, 200, {
+      wallets: created.map((w) => ({ id: w.id, label: w.label, tickets: w.tickets, night: w.fundedNight })),
+    });
+  } catch (e) {
+    handleError(reply, e, "wallets/batch");
+  }
+});
+
+// ────────────────────────────────────────────────────────────────────────────
+// POST /api/offers/build {walletIds?} — build pending settle offers
+// ────────────────────────────────────────────────────────────────────────────
+app.post("/api/offers/build", async (req, reply) => {
+  const body = (req.body as any) ?? {};
+  const walletIds: string[] | undefined = body.walletIds;
+  try {
+    const offers = await buildOffers(walletIds);
+    send(reply, 200, { offers });
+  } catch (e) {
+    handleError(reply, e, "offers/build");
+  }
+});
+
+// ────────────────────────────────────────────────────────────────────────────
+// POST /api/settle {} — settle all pending settle-offers in batches <=16
+// ────────────────────────────────────────────────────────────────────────────
+app.post("/api/settle", async (req, reply) => {
+  const body = (req.body as any) ?? {};
+  const walletIds: string[] | undefined = body.walletIds;
+  try {
+    const batches = await serialize(() => settleAll(walletIds));
+    send(reply, 200, { batches });
+  } catch (e) {
+    handleError(reply, e, "settle");
+  }
+});
+
+// ────────────────────────────────────────────────────────────────────────────
+// POST /api/redeem {walletIds?} — redeem holders' tickets → tokens (status COMPLETE)
+// ────────────────────────────────────────────────────────────────────────────
+app.post("/api/redeem", async (req, reply) => {
+  const body = (req.body as any) ?? {};
+  const walletIds: string[] | undefined = body.walletIds;
+  try {
+    const batches = await serialize(() => redeemAll(walletIds));
+    send(reply, 200, { batches });
+  } catch (e) {
+    handleError(reply, e, "redeem");
+  }
+});
+
+// ────────────────────────────────────────────────────────────────────────────
+
+function handleError(reply: any, e: unknown, where: string): void {
+  const msg = e instanceof Error ? e.message : String(e);
+  let decoded: string | undefined;
+  try {
+    decoded = decodeNodeRejection(msg);
+  } catch {
+    /* ignore */
+  }
+  emit("error", `${where} failed: ${msg}`, decoded ? { decoded } : {});
+  console.error(`[${where}] error:`, e instanceof Error ? (e.stack ?? e.message) : e);
+  send(reply, 500, { error: msg, where, decoded });
+}
+
+async function bootstrap(): Promise<void> {
+  // Resolve the deployed address up front (best-effort).
+  try {
+    store.contractAddress = readContractAddress();
+    console.log("contract address:", store.contractAddress);
+  } catch (e) {
+    console.warn("no deployed contract address yet:", e instanceof Error ? e.message : e);
+  }
+
+  await app.listen({ port: PORT, host: "0.0.0.0" });
+  console.log(`harness server listening on http://127.0.0.1:${PORT}`);
+
+  // Warm the master wallet + campaign cache in the background so the first
+  // /api/state is fast, then seed the funder pool so the funders exist before
+  // the first /api/wallets/batch request (this is the priority — it hides the
+  // per-funder change-latency during batch funding). Don't block listen.
+  (async () => {
+    try {
+      await getMaster();
+      await buildState(true);
+      emit("ready", "harness warmed (master wallet + campaign cached)");
+      // Seed the funder pool at STARTUP (master + FUNDER_POOL_SIZE-1 secondaries).
+      await initFunderPool();
+      await buildState(true); // refresh so funders show in /api/state
+      emit("ready", "funder pool ready");
+    } catch (e) {
+      console.warn("warm-up failed (will retry lazily on first request):", e instanceof Error ? e.message : e);
+    }
+  })();
+}
+
+bootstrap().catch((e) => {
+  console.error("server bootstrap failed:", e);
+  process.exit(1);
+});
