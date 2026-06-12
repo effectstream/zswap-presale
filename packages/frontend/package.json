@@ -6,13 +6,16 @@
   "scripts": {
     "dev": "vite --port 10599 --host",
     "build": "vite build",
-    "serve": "vite preview --port 10599 --host"
+    "serve": "vite preview --port 10599 --host",
+    "test:e2e": "playwright test",
+    "test:e2e:install": "playwright install chromium"
   },
   "dependencies": {
     "react": "^18.3.1",
     "react-dom": "^18.3.1"
   },
   "devDependencies": {
+    "@playwright/test": "^1.59.1",
     "@types/react": "^18.3.12",
     "@types/react-dom": "^18.3.1",
     "@vitejs/plugin-react": "^4.3.4",

@@ -198,6 +198,13 @@ function post<T>(path: string, body?: unknown): Promise<T> {
   return request<T>(path, {
     method: "POST",
     body: JSON.stringify(body ?? {}),
+    // Mutations (deploy / wallets-batch / fund / settle / redeem) run real ZK proving
+    // and on-chain submission server-side and can take from tens of seconds to minutes
+    // for large batches. The default 15s read timeout would abort a *successful* op and
+    // surface a spurious "signal timed out" error. Use a long ceiling so the client
+    // waits for completion (the button shows "Working…"; /api/state polling reflects
+    // progress meanwhile). Still bounded so a genuinely dead harness doesn't hang forever.
+    timeoutMs: 600_000,
   });
 }
 
@@ -234,13 +241,30 @@ export const api = {
   },
 
   /** POST /api/settle — settle all pending offers in ≤16-buyer batches. */
-  settle(): Promise<SettleResult> {
-    return post<SettleResult>("/settle", {});
+  async settle(): Promise<SettleResult> {
+    const raw = await post<any>("/settle", {});
+    return {
+      batches: (Array.isArray(raw?.batches) ? raw.batches : []).map((b: any) => ({
+        // Like /api/state, the harness returns buyers as the wallet-id ARRAY and the
+        // totals as strings; the UI wants a buyer COUNT and numbers.
+        buyers: count(b.buyers),
+        totalToken: num(b.totalToken),
+        totalNight: num(b.totalNight),
+        blockHash: String(b.blockHash ?? ""),
+      })),
+    };
   },
 
   /** POST /api/redeem — redeem tickets→tokens (campaign must be complete). */
-  redeem(body: RedeemBody = {}): Promise<RedeemResult> {
-    return post<RedeemResult>("/redeem", body);
+  async redeem(body: RedeemBody = {}): Promise<RedeemResult> {
+    const raw = await post<any>("/redeem", body);
+    return {
+      batches: (Array.isArray(raw?.batches) ? raw.batches : []).map((b: any) => ({
+        buyers: count(b.buyers),
+        totalTicket: num(b.totalTicket),
+        blockHash: String(b.blockHash ?? ""),
+      })),
+    };
   },
 };
 
