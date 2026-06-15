@@ -4,108 +4,132 @@ pragma language_version >= 0.18.0;
 import CompactStandardLibrary;
 
 /**
- * @title PreorderSettlement
- * @description Atomic "mint + ZSwap + deposit" preorder settlement.
+ * @title ZSwapPresale
+ * @description Alternative "presale / bonding" flow (replaces the forward preorder on this branch).
  *
- * A campaign sells `targetTickets` shielded tickets at a fixed `price` (NIGHT per
- * ticket). Buyers build *unbalanced* ZSwap offers off-chain (NIGHT input +, a
- * self-addressed ticket output - in color `tokenType(domainSep, this)`). An owner
- * holding NO NIGHT (only DUST for fees) settles a batch of those offers in ONE
- * transaction by calling `settle(totalToken, totalNight)`, which:
- *   1. flat-mints `totalToken` tickets (kernel.mintShielded — no output created;
- *      the buyers' own self-addressed outputs consume the minted supply), and
- *   2. receives `totalNight` NIGHT into the contract vault (receiveShielded).
+ * The contract issues up to `targetTokens` (N) shielded **TOKENX** at a fixed `price` (NIGHT per
+ * TOKENX); TOKENX is minted on demand (the contract is the issuer — color =
+ * tokenType(tokenDomainSep, this)). Users build *unbalanced* ZSwap offers off-chain
+ * (+M·price NIGHT input, −M TOKENX self-addressed output). An **intermediary** merges those offers
+ * with an `exchange(totalToken, totalNight)` call in ONE block (users get TOKENX, the contract banks
+ * NIGHT). `exchange` is **intermediary-gated until 90% sold**; once `tokensSold >= threshold90` anyone
+ * may self-serve the same call.
  *
- * The ledger forces  Σ buyer ticket outputs == totalToken  and
- * Σ buyer NIGHT inputs == totalNight  (else the tx is unbalanced and rejected);
- * this circuit forces  totalNight == price * totalToken. So every buyer provably
- * gets exactly the tickets they paid for, the contract banks the NIGHT, and the
- * owner funds nothing but DUST — all atomically, or the whole batch fails.
+ * Before the sale locks, any holder may **cancel**: return TOKENX and get NIGHT refunded from the
+ * contract's vault (`sendShielded`). When the contract has received N·price NIGHT (all sold) it
+ * **locks** — no more exchanges or cancels.
  *
- * This is the on-chain half of the mechanism proven at the ledger level in
- * atomic-settlement-TEST-PLAN.md (H1: deltas net in segment 0; H2: owner needs no
- * NIGHT; H3: it only nets when both sides share a segment).
+ * NIGHT destination is fixed at deploy via `nightMode`:
+ *   - 0 = locked (pump.fun): NIGHT is frozen in the vault forever (`withdraw` reverts).
+ *   - 1 = released (presale): after lock, the `owner` may `withdraw` the vault.
+ *
+ * ── Authentication (NOT ownPublicKey) ──
+ * `ownPublicKey()` is an UNCONSTRAINED witness — a prover can inject any value, so it cannot gate
+ * access. Instead we store only a COMMITMENT to each role's secret: `persistentHash([authSalt, secret])`.
+ * The secret is supplied as a private WITNESS (never on-chain); the gated circuit recomputes the hash
+ * and checks it against the stored commitment, which BINDS the proof (you must know the preimage).
+ * The commitments are computed in the constructor from the deployer-supplied witness secrets (so the
+ * secrets stay in private state). This mirrors zk-cardano `ballot.compact`. Recipients of refunds /
+ * withdrawals are passed as explicit args (also not ownPublicKey).
  */
 
-export enum Status { open, complete, failed }
+export enum Status { open, locked }
 
-// ── Campaign configuration (set at deploy via constructor) ──
-export ledger price: Uint<64>;          // NIGHT per 1 ticket
-export ledger domainSep: Bytes<32>;     // ticket token domain separator
-export ledger targetTickets: Uint<64>;  // N — total tickets the campaign sells
+// Role secrets — supplied by the prover via private state, never stored on-chain.
+witness intermediary_secret(): Bytes<32>;
+witness owner_secret(): Bytes<32>;
 
-// ── Running campaign state (public, indexed by the sync node) ──
+// ── Sale configuration (set once at deploy) ──
+export ledger tokenDomainSep: Bytes<32>;   // TOKENX color = tokenType(tokenDomainSep, this)
+export ledger price: Uint<64>;             // NIGHT per 1 TOKENX
+export ledger targetTokens: Uint<64>;      // N — total TOKENX the sale issues
+export ledger threshold90: Uint<64>;       // 90% of N — below this only the intermediary may exchange
+export ledger authSalt: Bytes<32>;         // public salt for the role-secret commitments
+export ledger intermediaryAuth: Bytes<32>; // = persistentHash([authSalt, intermediary_secret])
+export ledger ownerAuth: Bytes<32>;        // = persistentHash([authSalt, owner_secret])
+export ledger nightMode: Uint<8>;          // 0 = locked (pump.fun), 1 = released (presale)
+export ledger tokenName: Opaque<"string">; // human-readable TOKENX name (self-describing)
+
+// ── Running state (public, indexed by the sync node) ──
 export ledger status: Status;
-export ledger ticketsMinted: Uint<64>;    // Σ tickets minted across all settlements
-export ledger nightReceived: Uint<128>;   // Σ NIGHT banked across all settlements
-export ledger settlements: Counter;        // number of batch settlements applied
-export ledger nightVault: QualifiedShieldedCoinInfo;  // the banked NIGHT (vault)
+export ledger tokensSold: Uint<64>;        // Σ TOKENX dispensed, NET of cancels
+export ledger nightReceived: Uint<128>;    // NIGHT currently banked (== vault value); = N·price at lock
+export ledger exchangeCount: Uint<64>;     // number of exchange calls applied (monotonic)
+export ledger cancelCount: Uint<64>;       // number of cancels applied (monotonic)
+export ledger nonceSeq: Uint<64>;          // monotonic source for fresh-coin nonces (never decreases)
+export ledger nightVault: QualifiedShieldedCoinInfo;  // the banked NIGHT
 export ledger vaultInit: Boolean;
 
-// ── Redemption (phase 2: ticket → token, only once COMPLETE) ──
-export ledger tokenDomainSep: Bytes<32>;   // token domain sep; token color = tokenType(tokenDomainSep, this)
-export ledger ticketsRedeemed: Uint<64>;   // Σ tickets redeemed for tokens
-
-// ── Human-readable names (set once at deploy; self-describing to any reader) ──
-// The campaign carries the names of what it sells so any actor reading the
-// contract knows them without out-of-band config (e.g. "Ticket-Batata" / "Batata").
-export ledger ticketName: Opaque<"string">;  // name of the ticket the buyer receives
-export ledger tokenName: Opaque<"string">;   // name of the token tickets redeem into
-
 constructor(
-  initPrice: Uint<64>,
-  initDomain: Bytes<32>,
-  initTarget: Uint<64>,
   initTokenDomain: Bytes<32>,
-  initTicketName: Opaque<"string">,
+  initPrice: Uint<64>,
+  initTarget: Uint<64>,
+  initThreshold90: Uint<64>,
+  initAuthSalt: Bytes<32>,
+  initNightMode: Uint<8>,
   initTokenName: Opaque<"string">,
 ) {
-  price = disclose(initPrice);
-  domainSep = disclose(initDomain);
-  targetTickets = disclose(initTarget);
   tokenDomainSep = disclose(initTokenDomain);
-  ticketName = disclose(initTicketName);
+  price = disclose(initPrice);
+  targetTokens = disclose(initTarget);
+  threshold90 = disclose(initThreshold90);
+  authSalt = disclose(initAuthSalt);
+  nightMode = disclose(initNightMode);
   tokenName = disclose(initTokenName);
+  // Compute + store the role commitments from the deployer's witness secrets.
+  intermediaryAuth = authHash(intermediary_secret());
+  ownerAuth = authHash(owner_secret());
   status = Status.open;
-  ticketsMinted = 0;
+  tokensSold = 0;
   nightReceived = 0;
-  ticketsRedeemed = 0;
+  exchangeCount = 0;
+  cancelCount = 0;
+  nonceSeq = 0;
   vaultInit = false;
 }
 
-/**
- * The ONE atomic batch settlement. `totalToken` = Σ tickets across this batch's
- * buyers; `totalNight` = Σ NIGHT across this batch's buyers. Mint + receipt live in
- * the single guaranteed transcript (segment 0); the owner merges the buyers'
- * pure-ZSwap offers into the same tx so every delta nets there.
- */
-export circuit settle(totalToken: Uint<64>, totalNight: Uint<64>): [] {
-  assert(status == Status.open, "settle: campaign not open");
+/** Commitment for a role secret: persistentHash([authSalt, secret]). Disclosing the HASH is safe
+ *  (it equals the public stored commitment); the secret itself is never disclosed. */
+circuit authHash(secret: Bytes<32>): Bytes<32> {
+  return disclose(persistentHash<Vector<2, Bytes<32>>>([authSalt, secret]));
+}
 
-  // On-chain price enforcement (the ledger pins totalToken/totalNight to the real
-  // buyer coins; this pins the ratio). Multiply in Field to avoid Uint<128> overflow.
+/**
+ * Convert NIGHT → TOKENX. Pre-90% only the intermediary may call (it must prove knowledge of the
+ * intermediary secret); at/after 90% anyone may self-serve. Mints `totalToken` TOKENX (no output —
+ * buyers' self-addressed outputs consume it) and banks `totalNight` NIGHT.
+ */
+export circuit exchange(totalToken: Uint<64>, totalNight: Uint<64>): [] {
+  assert(status == Status.open, "exchange: sale not open");
+
+  // Intermediary-only until 90% sold; open afterwards. The gate is a real proof-of-knowledge:
+  // the prover must supply the intermediary secret whose commitment is stored on-chain.
+  if (tokensSold < threshold90) {
+    assert(authHash(intermediary_secret()) == intermediaryAuth, "exchange: intermediary only before 90%");
+  }
+
+  // Price: NIGHT in must equal price · TOKENX out. Field math avoids the Uint<128> overflow check.
   assert(
     (disclose(totalNight) as Field) == (price as Field) * (disclose(totalToken) as Field),
-    "settle: NIGHT paid != price * tickets minted"
+    "exchange: NIGHT paid != price * TOKENX"
   );
-  // Never oversell the campaign. ticketsMinted + totalToken are both <= 2^64, so the
-  // sum fits Uint<128>; the result cast silences the conservative overflow check.
+  // Never oversell (sum fits Uint<128>; the cast silences the conservative overflow check).
   assert(
-    ((ticketsMinted as Uint<128>) + (disclose(totalToken) as Uint<128>)) as Uint<128> <= (targetTickets as Uint<128>),
-    "settle: would oversell campaign target"
+    ((tokensSold as Uint<128>) + (disclose(totalToken) as Uint<128>)) as Uint<128> <= (targetTokens as Uint<128>),
+    "exchange: would oversell"
   );
 
-  // (1) Flat-mint the aggregate ticket supply. No output is created here — each
-  //     buyer's own self-addressed output consumes a share of this minted +amount.
-  kernel.mintShielded(domainSep, disclose(totalToken));
+  // (1) Flat-mint the aggregate TOKENX — each buyer's self-addressed output consumes a share.
+  kernel.mintShielded(tokenDomainSep, disclose(totalToken));
 
-  // (2) Receive the aggregate NIGHT into the contract, then persist it in the vault.
+  // (2) Receive the aggregate NIGHT into the vault.
   const nightCoin = ShieldedCoinInfo {
-    nonce: evolveNonce(ticketsMinted as Uint<128>, nativeToken()),
+    nonce: evolveNonce(nonceSeq as Uint<128>, nativeToken()),
     color: nativeToken(),
     value: disclose(totalNight) as Uint<128>
   };
   receiveShielded(nightCoin);
+  nonceSeq = (nonceSeq + 1) as Uint<64>;
   if (!vaultInit) {
     nightVault.writeCoin(nightCoin, right<ZswapCoinPublicKey, ContractAddress>(kernel.self()));
     vaultInit = true;
@@ -115,38 +139,76 @@ export circuit settle(totalToken: Uint<64>, totalNight: Uint<64>): [] {
       right<ZswapCoinPublicKey, ContractAddress>(kernel.self()));
   }
 
-  // (3) Advance campaign counters; flip to COMPLETE once the target is reached.
-  ticketsMinted = (ticketsMinted + disclose(totalToken)) as Uint<64>;
+  // (3) Advance counters; lock once fully sold.
+  tokensSold = (tokensSold + disclose(totalToken)) as Uint<64>;
   nightReceived = (nightReceived + (disclose(totalNight) as Uint<128>)) as Uint<128>;
-  settlements.increment(1);
-  if (ticketsMinted >= targetTickets) {
-    status = Status.complete;
+  exchangeCount = (exchangeCount + 1) as Uint<64>;
+  if (tokensSold >= targetTokens) {
+    status = Status.locked;
   }
 }
 
 /**
- * Phase-2 redemption (only once the campaign is COMPLETE). Mirrors `settle` with
- * NIGHT→ticket and ticket→token: buyers return tickets (ticket inputs) and self-address
- * a token output; the contract absorbs the tickets (receiveShielded) and flat-mints the
- * tokens 1:1 (kernel.mintShielded). Merged into ONE guaranteed-segment tx, exactly like
- * settle, so every leg nets in segment 0:
- *   ticket: +Σ buyer ticket inputs − totalTicket (received by contract) = 0
- *   token:  +totalTicket (minted)  − Σ buyer token outputs             = 0
+ * Cancel: a holder returns `totalToken` TOKENX and is refunded `totalNight` (= price·totalToken)
+ * NIGHT from the vault, sent to `recipient`. Open to any holder until the sale locks (no auth — the
+ * caller can only do this by spending real TOKENX they own). The returned TOKENX is absorbed by the
+ * contract (out of circulation); tokensSold / nightReceived decrease.
  */
-export circuit redeem(totalTicket: Uint<64>): [] {
-  assert(status == Status.complete, "redeem: campaign not complete");
+export circuit cancel(totalToken: Uint<64>, totalNight: Uint<64>, recipient: Bytes<32>): [] {
+  assert(status == Status.open, "cancel: sale is locked");
+  assert(disclose(totalToken) <= tokensSold, "cancel: amount exceeds sold");
+  assert(
+    (disclose(totalNight) as Field) == (price as Field) * (disclose(totalToken) as Field),
+    "cancel: NIGHT refunded != price * TOKENX"
+  );
 
-  // (1) Receive the returned tickets into the contract (buyers' ticket inputs net this).
-  const ticketCoin = ShieldedCoinInfo {
-    nonce: evolveNonce(ticketsRedeemed as Uint<128>, tokenType(domainSep, kernel.self())),
-    color: tokenType(domainSep, kernel.self()),
-    value: disclose(totalTicket) as Uint<128>
+  // (1) Absorb the returned TOKENX (the holder provides it as a ZSwap input; the contract receives it).
+  const tokenColor = tokenType(tokenDomainSep, kernel.self());
+  const tokenCoin = ShieldedCoinInfo {
+    nonce: evolveNonce(nonceSeq as Uint<128>, tokenColor),
+    color: tokenColor,
+    value: disclose(totalToken) as Uint<128>
   };
-  receiveShielded(ticketCoin);
+  receiveShielded(tokenCoin);
+  nonceSeq = (nonceSeq + 1) as Uint<64>;
 
-  // (2) Flat-mint the redeemed tokens 1:1 (buyers' self-addressed token outputs consume this).
-  kernel.mintShielded(tokenDomainSep, disclose(totalTicket));
+  // (2) Refund NIGHT from the vault to the caller-specified recipient; re-store the change.
+  const result = sendShielded(
+    nightVault,
+    left<ZswapCoinPublicKey, ContractAddress>(ZswapCoinPublicKey { bytes: disclose(recipient) }),
+    disclose(totalNight) as Uint<128>
+  );
+  if (result.change.is_some) {
+    nightVault.writeCoin(result.change.value, right<ZswapCoinPublicKey, ContractAddress>(kernel.self()));
+  } else {
+    vaultInit = false;
+  }
 
-  // (3) Track redemptions.
-  ticketsRedeemed = (ticketsRedeemed + disclose(totalTicket)) as Uint<64>;
+  // (3) Decrement counters.
+  tokensSold = (tokensSold - disclose(totalToken)) as Uint<64>;
+  nightReceived = (nightReceived - (disclose(totalNight) as Uint<128>)) as Uint<128>;
+  cancelCount = (cancelCount + 1) as Uint<64>;
+}
+
+/**
+ * Withdraw: in released (presale) mode, once the sale is locked, the owner (proving knowledge of the
+ * owner secret) drains the NIGHT vault to `recipient`. In locked (pump.fun) mode this reverts — the
+ * NIGHT stays frozen in the contract forever.
+ */
+export circuit withdraw(recipient: Bytes<32>): [] {
+  assert(nightMode == 1, "withdraw: NIGHT is locked (pump.fun mode)");
+  assert(status == Status.locked, "withdraw: sale not locked yet");
+  assert(authHash(owner_secret()) == ownerAuth, "withdraw: owner only");
+
+  const result = sendShielded(
+    nightVault,
+    left<ZswapCoinPublicKey, ContractAddress>(ZswapCoinPublicKey { bytes: disclose(recipient) }),
+    nightReceived
+  );
+  if (result.change.is_some) {
+    nightVault.writeCoin(result.change.value, right<ZswapCoinPublicKey, ContractAddress>(kernel.self()));
+  } else {
+    vaultInit = false;
+  }
+  nightReceived = 0;
 }

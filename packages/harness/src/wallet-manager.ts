@@ -399,40 +399,38 @@ export async function fundBuyers(targets: FundTarget[]): Promise<void> {
 }
 
 /**
- * Batch-create N buyers and fund each with price·tickets NIGHT (tickets random
- * in [min,max]). Funding is round-robin + multi-output + concurrent across the
- * funder pool (see fundBuyers) — the per-funder change-serialization keeps each
- * funder from racing its own coin.
+ * Batch-create N buyers and fund each with price·tokens NIGHT (tokens random in
+ * [min,max]). Funding is round-robin + multi-output + concurrent across the funder
+ * pool (see fundBuyers) — the per-funder change-serialization keeps each funder
+ * from racing its own coin.
  */
 export async function createAndFundBuyers(
   count: number,
-  minTickets: number,
-  maxTickets: number,
+  minTokens: number,
+  maxTokens: number,
   price: bigint,
 ): Promise<WalletRecord[]> {
   const created = await createBuyers(count);
   const targets: FundTarget[] = created.map((rec) => {
-    const tickets = BigInt(minTickets + Math.floor(Math.random() * (maxTickets - minTickets + 1)));
-    rec.tickets = tickets;
-    return { rec, night: price * tickets };
+    const tokens = BigInt(minTokens + Math.floor(Math.random() * (maxTokens - minTokens + 1)));
+    rec.tokens = tokens;
+    return { rec, night: price * tokens };
   });
   await fundBuyers(targets);
   return created;
 }
 
-/** Per-wallet live balances (NIGHT / TICKET / TOKEN), read from the wallet state. */
+/** Per-wallet live balances (NIGHT / TOKENX), read from the wallet state. */
 export async function walletBalances(
   rec: WalletRecord,
-  ticketCol: any,
-  tokenCol: any,
-): Promise<{ night: bigint; tickets: bigint; tokens: bigint }> {
+  tokenXCol: any,
+): Promise<{ night: bigint; tokens: bigint }> {
   const w = rec.handle.result.wallet;
-  const [night, tickets, tokens] = await Promise.all([
+  const [night, tokens] = await Promise.all([
     readShieldedBalance(w, NIGHT_COLOR),
-    readShieldedBalance(w, ticketCol),
-    readShieldedBalance(w, tokenCol),
+    readShieldedBalance(w, tokenXCol),
   ]);
-  return { night, tickets, tokens };
+  return { night, tokens };
 }
 
 export async function stopAllBuyers(): Promise<void> {

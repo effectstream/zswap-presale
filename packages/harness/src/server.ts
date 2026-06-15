@@ -34,8 +34,9 @@ import {
   initFunderPool,
 } from "./wallet-manager.ts";
 import { buildOffers } from "./offer-builder.ts";
-import { settleAll } from "./settle.ts";
-import { redeemAll } from "./redeem.ts";
+import { exchangeAll } from "./exchange.ts";
+import { cancelAll } from "./cancel.ts";
+import { withdraw } from "./withdraw.ts";
 import { redeploy } from "./deploy.ts";
 
 const PORT = Number(process.env.PORT ?? 3340);
@@ -122,17 +123,17 @@ app.get("/api/events", (req, reply) => {
 });
 
 // ────────────────────────────────────────────────────────────────────────────
-// POST /api/deploy {price?, target?, ticketName?, tokenName?} — redeploy a fresh campaign
+// POST /api/deploy {price?, target?, nightReleased?, tokenName?} — redeploy a fresh presale
 // ────────────────────────────────────────────────────────────────────────────
 app.post("/api/deploy", async (req, reply) => {
   const body = (req.body as any) ?? {};
   const price = body.price !== undefined ? BigInt(body.price) : undefined;
   const target = body.target !== undefined ? BigInt(body.target) : undefined;
-  const ticketName = typeof body.ticketName === "string" ? body.ticketName : undefined;
+  const nightReleased = typeof body.nightReleased === "boolean" ? body.nightReleased : undefined;
   const tokenName = typeof body.tokenName === "string" ? body.tokenName : undefined;
   try {
     const result = await serialize(async () => {
-      const r = await redeploy({ price, target, ticketName, tokenName });
+      const r = await redeploy({ price, target, nightReleased, tokenName });
       // warm the master + campaign cache for the new address
       await getMaster();
       await buildState(true);
@@ -194,7 +195,7 @@ app.post("/api/wallets/batch", async (req, reply) => {
       return createAndFundBuyers(count, minTickets, maxTickets, campaign.price);
     });
     send(reply, 200, {
-      wallets: created.map((w) => ({ id: w.id, label: w.label, tickets: w.tickets, night: w.fundedNight })),
+      wallets: created.map((w) => ({ id: w.id, label: w.label, tokens: w.tokens, night: w.fundedNight })),
     });
   } catch (e) {
     handleError(reply, e, "wallets/batch");
@@ -202,7 +203,7 @@ app.post("/api/wallets/batch", async (req, reply) => {
 });
 
 // ────────────────────────────────────────────────────────────────────────────
-// POST /api/offers/build {walletIds?} — build pending settle offers
+// POST /api/offers/build {walletIds?} — build pending exchange offers
 // ────────────────────────────────────────────────────────────────────────────
 app.post("/api/offers/build", async (req, reply) => {
   const body = (req.body as any) ?? {};
@@ -216,30 +217,47 @@ app.post("/api/offers/build", async (req, reply) => {
 });
 
 // ────────────────────────────────────────────────────────────────────────────
-// POST /api/settle {} — settle all pending settle-offers in batches <=16
+// POST /api/exchange {walletIds?} — exchange all pending offers in batches <=16
 // ────────────────────────────────────────────────────────────────────────────
-app.post("/api/settle", async (req, reply) => {
+app.post("/api/exchange", async (req, reply) => {
   const body = (req.body as any) ?? {};
   const walletIds: string[] | undefined = body.walletIds;
+  // TEST-ONLY: wrongSecret=true proves the pre-90% intermediary gate by proving with
+  // a random (wrong) secret — the node must reject it (Spike A negative).
+  const opts = body.wrongSecret === true
+    ? { overrideIntermediarySecret: crypto.getRandomValues(new Uint8Array(32)) }
+    : undefined;
   try {
-    const batches = await serialize(() => settleAll(walletIds));
+    const batches = await serialize(() => exchangeAll(walletIds, opts));
     send(reply, 200, { batches });
   } catch (e) {
-    handleError(reply, e, "settle");
+    handleError(reply, e, "exchange");
   }
 });
 
 // ────────────────────────────────────────────────────────────────────────────
-// POST /api/redeem {walletIds?} — redeem holders' tickets → tokens (status COMPLETE)
+// POST /api/cancel {walletIds?} — cancel holders' TOKENX → NIGHT refund (sale open)
 // ────────────────────────────────────────────────────────────────────────────
-app.post("/api/redeem", async (req, reply) => {
+app.post("/api/cancel", async (req, reply) => {
   const body = (req.body as any) ?? {};
   const walletIds: string[] | undefined = body.walletIds;
   try {
-    const batches = await serialize(() => redeemAll(walletIds));
+    const batches = await serialize(() => cancelAll(walletIds));
     send(reply, 200, { batches });
   } catch (e) {
-    handleError(reply, e, "redeem");
+    handleError(reply, e, "cancel");
+  }
+});
+
+// ────────────────────────────────────────────────────────────────────────────
+// POST /api/withdraw {} — owner drains the NIGHT vault (released mode, sale locked)
+// ────────────────────────────────────────────────────────────────────────────
+app.post("/api/withdraw", async (_req, reply) => {
+  try {
+    const result = await serialize(() => withdraw());
+    send(reply, 200, { result });
+  } catch (e) {
+    handleError(reply, e, "withdraw");
   }
 });
 

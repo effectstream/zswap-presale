@@ -4,7 +4,7 @@ import { Stm } from "@effectstream/sm";
 import type { BaseStfInput } from "@effectstream/sm";
 import type { StartConfigGameStateTransitions } from "@effectstream/runtime";
 
-import { upsertCampaign, insertSettlementSnapshot } from "@midnight-preorder/database";
+import { upsertCampaign, insertExchangeSnapshot } from "@midnight-preorder/database";
 
 import { grammar } from "./grammar.ts";
 import { decodeCampaignState } from "./campaign-logic.ts";
@@ -13,13 +13,13 @@ import { midnightContract } from "./env.ts";
 
 const stm = new Stm<typeof grammar, {}>(grammar);
 
-// Each indexed Midnight block carries the decoded PreorderSettlement ledger state.
-// We mirror the latest state into `campaign`, and append a `settlement_snapshot`
-// row whenever the on-chain settlement counter advances (one batch settled).
+// Each indexed Midnight block carries the decoded ZSwapPresale ledger state.
+// We mirror the latest state into `campaign`, and append an `exchange_snapshot`
+// row whenever the on-chain exchange counter advances (one batch exchanged).
 stm.addStateTransition("preorder-state", function* (data) {
   const snapshot = decodeCampaignState(data.parsedInput.payload);
   if (!snapshot) {
-    console.warn("[PREORDER] Could not decode campaign state at block", data.blockHeight);
+    console.warn("[PRESALE] Could not decode campaign state at block", data.blockHeight);
     return;
   }
 
@@ -28,43 +28,45 @@ stm.addStateTransition("preorder-state", function* (data) {
   yield* World.resolve(upsertCampaign, {
     contract_address: contractAddress,
     price: snapshot.price.toString(),
-    target_tickets: snapshot.targetTickets.toString(),
+    target_tokens: snapshot.targetTokens.toString(),
+    threshold90: snapshot.threshold90.toString(),
     status: snapshot.status,
-    tickets_minted: snapshot.ticketsMinted.toString(),
+    night_mode: snapshot.nightMode,
+    tokens_sold: snapshot.tokensSold.toString(),
     night_received: snapshot.nightReceived.toString(),
-    settlements: Number(snapshot.settlements),
+    exchange_count: Number(snapshot.exchangeCount),
+    cancel_count: Number(snapshot.cancelCount),
     vault_value: snapshot.vaultValue.toString(),
-    ticket_name: snapshot.ticketName,
     token_name: snapshot.tokenName,
     updated_height: data.blockHeight,
   });
 
-  // Append history only on a new settlement (the UNIQUE(contract,settlements)
+  // Append history only on a new exchange (the UNIQUE(contract,exchange_count)
   // constraint makes the insert a no-op otherwise).
-  if (snapshot.settlements > 0n) {
-    const inserted = yield* World.resolve(insertSettlementSnapshot, {
+  if (snapshot.exchangeCount > 0n) {
+    const inserted = yield* World.resolve(insertExchangeSnapshot, {
       contract_address: contractAddress,
       block_height: data.blockHeight,
-      settlements: Number(snapshot.settlements),
-      tickets_minted: snapshot.ticketsMinted.toString(),
+      exchange_count: Number(snapshot.exchangeCount),
+      tokens_sold: snapshot.tokensSold.toString(),
       night_received: snapshot.nightReceived.toString(),
       status: snapshot.status,
     });
     if (inserted.length > 0) {
       console.log(
-        `[PREORDER] settlement #${snapshot.settlements}: ${snapshot.ticketsMinted}/${snapshot.targetTickets} tickets, ` +
+        `[PRESALE] exchange #${snapshot.exchangeCount}: ${snapshot.tokensSold}/${snapshot.targetTokens} TOKENX sold, ` +
           `${snapshot.nightReceived} NIGHT banked, status=${snapshot.status}`,
       );
       emitAppEvent({
-        type: "settlement",
+        type: "exchange",
         contractAddress,
-        settlements: Number(snapshot.settlements),
-        ticketsMinted: snapshot.ticketsMinted.toString(),
+        exchangeCount: Number(snapshot.exchangeCount),
+        tokensSold: snapshot.tokensSold.toString(),
         nightReceived: snapshot.nightReceived.toString(),
         status: snapshot.status,
       });
-      if (snapshot.status === "complete") {
-        emitAppEvent({ type: "campaign_complete", contractAddress });
+      if (snapshot.status === "locked") {
+        emitAppEvent({ type: "sale_locked", contractAddress });
       }
     }
   }

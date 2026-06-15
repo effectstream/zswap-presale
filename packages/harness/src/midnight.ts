@@ -164,15 +164,18 @@ export function randomSeed(): string {
 /** NIGHT color: the native shielded token (all-zeros raw token type). */
 export const NIGHT_COLOR: RawTokenType = shieldedToken().raw;
 
-/** TICKET color for a given contract: rawTokenType(0x07×32, addr). */
+/** TICKET color for a given contract: rawTokenType(0x07×32, addr). (legacy; unused by the presale flow) */
 export function ticketColor(contractAddress: string): RawTokenType {
   return rawTokenType(TICKET_DOMAIN_SEP, contractAddress);
 }
 
-/** TOKEN color (redeemed) for a given contract: rawTokenType(0x08×32, addr). */
+/** TOKEN color (rawTokenType of the 0x08 token domain) for a given contract. */
 export function tokenColor(contractAddress: string): RawTokenType {
   return rawTokenType(TOKEN_DOMAIN_SEP, contractAddress);
 }
+
+/** TOKENX color = the contract's minted-token color (0x08 token domain). */
+export const tokenXColor = tokenColor;
 
 export function readContractAddress(): string {
   const { contractAddress } = JSON.parse(readFileSync(ADDRESS_JSON, "utf-8")) as {
@@ -285,21 +288,21 @@ export async function findExactCoin(
 }
 
 // ────────────────────────────────────────────────────────────────────────────
-// On-chain campaign read (verbatim from gate.ts, plus ticketsRedeemed)
+// On-chain campaign read — the ZSwap presale ledger.
 // ────────────────────────────────────────────────────────────────────────────
 
 export interface OnChainCampaign {
   price: bigint;
-  targetTickets: bigint;
-  ticketsMinted: bigint;
-  nightReceived: bigint;
-  settlements: bigint;
-  ticketsRedeemed: bigint;
-  status: number; // 0=open 1=complete 2=failed
-  vaultValue: bigint;
-  /** human-readable names read straight off the contract ledger (Opaque<"string">) */
-  ticketName: string;
+  targetTokens: bigint;
+  threshold90: bigint;
+  nightMode: number; // 0=locked (pump.fun) 1=released (presale)
   tokenName: string;
+  status: number; // 0=open 1=locked
+  tokensSold: bigint;
+  nightReceived: bigint;
+  exchangeCount: bigint;
+  cancelCount: bigint;
+  vaultValue: bigint;
 }
 
 export async function readOnChainCampaign(
@@ -311,16 +314,40 @@ export async function readOnChainCampaign(
   const led: any = (PreorderContract as any).ledger(cs.data);
   return {
     price: (led.price as bigint) ?? 0n,
-    targetTickets: (led.targetTickets as bigint) ?? 0n,
-    ticketsMinted: led.ticketsMinted as bigint,
-    nightReceived: led.nightReceived as bigint,
-    settlements: led.settlements as bigint,
-    ticketsRedeemed: (led.ticketsRedeemed as bigint) ?? 0n,
-    status: led.status as number,
-    vaultValue: (led.nightVault?.value as bigint) ?? 0n,
-    ticketName: (led.ticketName as string) ?? "",
+    targetTokens: (led.targetTokens as bigint) ?? 0n,
+    threshold90: (led.threshold90 as bigint) ?? 0n,
+    nightMode: Number(led.nightMode ?? 0n),
     tokenName: (led.tokenName as string) ?? "",
+    status: Number(led.status ?? 0n),
+    tokensSold: (led.tokensSold as bigint) ?? 0n,
+    nightReceived: (led.nightReceived as bigint) ?? 0n,
+    exchangeCount: (led.exchangeCount as bigint) ?? 0n,
+    cancelCount: (led.cancelCount as bigint) ?? 0n,
+    // The NIGHT held in the contract == nightReceived (incremented on exchange,
+    // decremented on cancel, zeroed on withdraw). DON'T read led.nightVault.value:
+    // after a full drain the vault cell still points at the now-spent coin, so it
+    // reads stale. nightReceived is the authoritative held balance.
+    vaultValue: (led.nightReceived as bigint) ?? 0n,
   };
+}
+
+/**
+ * The wallet's coin public key as raw 32 bytes — used as the cancel/withdraw
+ * `recipient` arg (the contract's sendShielded sends NIGHT to this raw ZswapCoinPublicKey).
+ * The facade's `coinPublicKey` is a 64-char HEX STRING (gate.ts: "CoinPublicKey (hex)"),
+ * so decode it to 32 bytes. (Tolerate a raw Uint8Array too, just in case.)
+ */
+export function cpkBytes(handle: ManagedWallet): Uint8Array {
+  const cpk: any = handle.coinPublicKey;
+  if (cpk instanceof Uint8Array) return Uint8Array.from(cpk);
+  if (typeof cpk === "string") {
+    const hex = cpk.replace(/^0x/, "");
+    const pairs = hex.match(/.{1,2}/g) ?? [];
+    const bytes = Uint8Array.from(pairs.map((h) => parseInt(h, 16)));
+    if (bytes.length !== 32) throw new Error(`cpkBytes: expected 32 bytes from coinPublicKey, got ${bytes.length}`);
+    return bytes;
+  }
+  throw new Error(`cpkBytes: unexpected coinPublicKey form: ${typeof cpk}`);
 }
 
 // ────────────────────────────────────────────────────────────────────────────

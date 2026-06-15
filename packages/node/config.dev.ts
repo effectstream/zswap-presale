@@ -82,8 +82,8 @@ export const config = new ConfigBuilder()
         startBlockHeight: 1,
         contractAddress: midnightContract!.contractAddress,
         stateMachinePrefix: "preorder-state",
-        // Decode the contract ledger into named fields (price, targetTickets,
-        // ticketsMinted, nightReceived, settlements, status, nightVault, …).
+        // Decode the contract ledger into named fields (price, targetTokens,
+        // tokensSold, nightReceived, exchangeCount, cancelCount, status, nightVault, …).
         contract: { ledger: PreorderContract.ledger },
         networkId: midnightNetworkConfig.id,
       }),

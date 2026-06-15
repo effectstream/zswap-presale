@@ -1,37 +1,41 @@
-// Decode the PrimitiveTypeMidnightGeneric payload (the serialized PreorderSettlement
+// Decode the PrimitiveTypeMidnightGeneric payload (the serialized ZSwapPresale
 // ledger) into named campaign fields. The Midnight generic primitive serializes the
 // Compact ledger via makeJsonSafe(); field names follow the Compact declaration
-// (price, domainSep, targetTickets, status, ticketsMinted, nightReceived,
-// settlements, nightVault, vaultInit). We search defensively (camel/snake, nested)
-// because the exact envelope shape can vary by SDK version.
+// (price, targetTokens, threshold90, nightMode, tokenName, status, tokensSold,
+// nightReceived, exchangeCount, cancelCount, nightVault, vaultInit). We search
+// defensively (camel/snake, nested) because the exact envelope shape can vary by
+// SDK version.
 
 export type CampaignSnapshot = {
   price: bigint;
-  targetTickets: bigint;
-  ticketsMinted: bigint;
+  targetTokens: bigint;
+  threshold90: bigint;
+  tokensSold: bigint;
   nightReceived: bigint;
-  settlements: bigint;
+  exchangeCount: bigint;
+  cancelCount: bigint;
+  nightMode: number; // 0=locked 1=released
   vaultValue: bigint;
-  status: "open" | "complete" | "failed";
-  ticketName: string;
+  status: "open" | "locked";
   tokenName: string;
 };
 
-const STATUS = ["open", "complete", "failed"] as const;
+const STATUS = ["open", "locked"] as const;
 
 export function decodeCampaignState(payload: unknown): CampaignSnapshot | null {
   const root = toRecord(payload);
   if (!root) return null;
 
   const price = toBig(root, ["price"]);
-  const targetTickets = toBig(root, ["targetTickets", "target_tickets"]);
-  const ticketsMinted = toBig(root, ["ticketsMinted", "tickets_minted"]);
+  const targetTokens = toBig(root, ["targetTokens", "target_tokens"]);
+  const tokensSold = toBig(root, ["tokensSold", "tokens_sold"]);
   const nightReceived = toBig(root, ["nightReceived", "night_received"]);
-  const settlements = toBig(root, ["settlements"]);
+  const exchangeCount = toBig(root, ["exchangeCount", "exchange_count"]);
+  const cancelCount = toBig(root, ["cancelCount", "cancel_count"]);
 
   if (
-    price === null || targetTickets === null || ticketsMinted === null ||
-    nightReceived === null || settlements === null
+    price === null || targetTokens === null || tokensSold === null ||
+    nightReceived === null || exchangeCount === null || cancelCount === null
   ) {
     return null;
   }
@@ -41,15 +45,17 @@ export function decodeCampaignState(payload: unknown): CampaignSnapshot | null {
 
   return {
     price,
-    targetTickets,
-    ticketsMinted,
+    targetTokens,
+    threshold90: toBig(root, ["threshold90", "threshold_90"]) ?? 0n,
+    tokensSold,
     nightReceived,
-    settlements,
+    exchangeCount,
+    cancelCount,
+    nightMode: Number(toBig(root, ["nightMode", "night_mode"]) ?? 0n),
     vaultValue,
     status: decodeStatus(findDeep(root, ["status"])),
     // Opaque<"string"> ledger cells serialize to plain strings via makeJsonSafe();
     // best-effort (default "") so an older/odd envelope never blocks the decode.
-    ticketName: toStr(findDeep(root, ["ticketName", "ticket_name"])),
     tokenName: toStr(findDeep(root, ["tokenName", "token_name"])),
   };
 }
@@ -60,7 +66,7 @@ function toStr(raw: unknown): string {
   return "";
 }
 
-function decodeStatus(raw: unknown): "open" | "complete" | "failed" {
+function decodeStatus(raw: unknown): "open" | "locked" {
   if (typeof raw === "string") {
     const lower = raw.toLowerCase();
     if ((STATUS as readonly string[]).includes(lower)) return lower as any;

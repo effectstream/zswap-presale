@@ -1,31 +1,33 @@
 /**
- * state.ts — assemble the GET /api/state response.
+ * state.ts — assemble the GET /api/state response (ZSwap presale).
  *
  * The campaign block is read fresh from chain (cached into the store) and is the
  * authoritative numbers the frontend renders. Per-wallet balances are read from
- * each wallet's live state. Offers/settlements/redemptions come straight from the
- * store.
+ * each wallet's live state (NIGHT + TOKENX). Offers/exchanges/cancels/withdrawals
+ * come straight from the store.
  */
 
 import { store } from "./store.ts";
-import { ticketColor, tokenColor, readOnChainCampaign, NIGHT_COLOR, readShieldedBalance } from "./midnight.ts";
+import { tokenXColor, readOnChainCampaign, NIGHT_COLOR, readShieldedBalance } from "./midnight.ts";
 import { getMasterProviders } from "./wallet-manager.ts";
 
-const STATUS_NAME = ["open", "complete", "failed"] as const;
+const STATUS_NAME = ["open", "locked"] as const;
+const NIGHT_MODE_NAME = ["locked", "released"] as const;
 
 export interface StateResponse {
   contractAddress: string;
   campaign: {
     price: string;
-    targetTickets: string;
-    ticketsMinted: string;
+    targetTokens: string;
+    threshold90: string;
+    tokensSold: string;
     nightReceived: string;
-    settlements: string;
-    ticketsRedeemed: string;
-    status: string; // "open" | "complete" | "failed"
-    vaultValue: string;
-    ticketName: string;
+    status: string; // "open" | "locked"
+    exchangeCount: string;
+    cancelCount: string;
+    nightMode: string; // "locked" | "released"
     tokenName: string;
+    vaultValue: string;
   } | null;
   wallets: Array<{
     id: string;
@@ -33,14 +35,14 @@ export interface StateResponse {
     role: string;
     shieldedAddress: string;
     night: string;
-    tickets: string;
     tokens: string;
     /** funders/master only: whether the wallet holds DUST (can submit/pay fees) */
     hasDust?: boolean;
   }>;
-  offers: Array<{ id: string; walletId: string; tickets: string; night: string; kind: string; status: string }>;
-  settlements: Array<{ id: string; buyers: string[]; totalToken: string; totalNight: string; blockHash: string; at: string }>;
-  redemptions: Array<{ id: string; buyers: string[]; totalTicket: string; blockHash: string; at: string }>;
+  offers: Array<{ id: string; walletId: string; tokens: string; night: string; kind: string; status: string }>;
+  exchanges: Array<{ id: string; buyers: string[]; totalToken: string; totalNight: string; blockHash: string; at: string }>;
+  cancels: Array<{ id: string; buyers: string[]; totalToken: string; totalNight: string; blockHash: string; at: string }>;
+  withdrawals: Array<{ id: string; totalNight: string; blockHash: string; at: string }>;
 }
 
 /**
@@ -49,8 +51,7 @@ export interface StateResponse {
  */
 export async function buildState(refreshChain = true): Promise<StateResponse> {
   const contractAddress = store.contractAddress;
-  const TICKET_COLOR = contractAddress ? ticketColor(contractAddress) : null;
-  const TOKEN_COLOR = contractAddress ? tokenColor(contractAddress) : null;
+  const TOKENX_COLOR = contractAddress ? tokenXColor(contractAddress) : null;
 
   // Campaign: read fresh (cheap indexer query) unless told not to.
   if (refreshChain && contractAddress) {
@@ -66,15 +67,16 @@ export async function buildState(refreshChain = true): Promise<StateResponse> {
   const campaign = store.campaign
     ? {
         price: store.campaign.price.toString(),
-        targetTickets: store.campaign.targetTickets.toString(),
-        ticketsMinted: store.campaign.ticketsMinted.toString(),
+        targetTokens: store.campaign.targetTokens.toString(),
+        threshold90: store.campaign.threshold90.toString(),
+        tokensSold: store.campaign.tokensSold.toString(),
         nightReceived: store.campaign.nightReceived.toString(),
-        settlements: store.campaign.settlements.toString(),
-        ticketsRedeemed: store.campaign.ticketsRedeemed.toString(),
         status: STATUS_NAME[store.campaign.status] ?? String(store.campaign.status),
-        vaultValue: store.campaign.vaultValue.toString(),
-        ticketName: store.campaign.ticketName ?? "",
+        exchangeCount: store.campaign.exchangeCount.toString(),
+        cancelCount: store.campaign.cancelCount.toString(),
+        nightMode: NIGHT_MODE_NAME[store.campaign.nightMode] ?? String(store.campaign.nightMode),
         tokenName: store.campaign.tokenName ?? "",
+        vaultValue: store.campaign.vaultValue.toString(),
       }
     : null;
 
@@ -82,13 +84,11 @@ export async function buildState(refreshChain = true): Promise<StateResponse> {
   const wallets = await Promise.all(
     [...store.wallets.values()].map(async (rec) => {
       let night = 0n;
-      let tickets = 0n;
       let tokens = 0n;
       try {
         const w = rec.handle.result.wallet;
         night = await readShieldedBalance(w, NIGHT_COLOR);
-        if (TICKET_COLOR) tickets = await readShieldedBalance(w, TICKET_COLOR);
-        if (TOKEN_COLOR) tokens = await readShieldedBalance(w, TOKEN_COLOR);
+        if (TOKENX_COLOR) tokens = await readShieldedBalance(w, TOKENX_COLOR);
       } catch {
         /* leave zeros on transient read error */
       }
@@ -98,7 +98,6 @@ export async function buildState(refreshChain = true): Promise<StateResponse> {
         role: rec.role,
         shieldedAddress: rec.shieldedAddress,
         night: night.toString(),
-        tickets: tickets.toString(),
         tokens: tokens.toString(),
         ...(rec.role === "funder" || rec.role === "master" ? { hasDust: rec.hasDust ?? false } : {}),
       };
@@ -108,28 +107,36 @@ export async function buildState(refreshChain = true): Promise<StateResponse> {
   const offers = [...store.offers.values()].map((o) => ({
     id: o.id,
     walletId: o.walletId,
-    tickets: o.tickets.toString(),
+    tokens: o.tokens.toString(),
     night: o.night.toString(),
     kind: o.kind,
     status: o.status,
   }));
 
-  const settlements = store.settlements.map((s) => ({
-    id: s.id,
-    buyers: s.buyers,
-    totalToken: s.totalToken.toString(),
-    totalNight: s.totalNight.toString(),
-    blockHash: s.blockHash,
-    at: s.at,
+  const exchanges = store.exchanges.map((e) => ({
+    id: e.id,
+    buyers: e.buyers,
+    totalToken: e.totalToken.toString(),
+    totalNight: e.totalNight.toString(),
+    blockHash: e.blockHash,
+    at: e.at,
   }));
 
-  const redemptions = store.redemptions.map((r) => ({
-    id: r.id,
-    buyers: r.buyers,
-    totalTicket: r.totalTicket.toString(),
-    blockHash: r.blockHash,
-    at: r.at,
+  const cancels = store.cancels.map((c) => ({
+    id: c.id,
+    buyers: c.buyers,
+    totalToken: c.totalToken.toString(),
+    totalNight: c.totalNight.toString(),
+    blockHash: c.blockHash,
+    at: c.at,
   }));
 
-  return { contractAddress, campaign, wallets, offers, settlements, redemptions };
+  const withdrawals = store.withdrawals.map((x) => ({
+    id: x.id,
+    totalNight: x.totalNight.toString(),
+    blockHash: x.blockHash,
+    at: x.at,
+  }));
+
+  return { contractAddress, campaign, wallets, offers, exchanges, cancels, withdrawals };
 }

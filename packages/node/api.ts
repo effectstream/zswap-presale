@@ -3,7 +3,7 @@ import type { StartConfigApiRouter } from "@effectstream/runtime";
 import {
   getCampaign,
   getCampaigns,
-  getSettlements,
+  getExchanges,
 } from "@midnight-preorder/database";
 
 import { midnightContract } from "./env.ts";
@@ -32,8 +32,8 @@ export const apiRouter: StartConfigApiRouter = async function (
     return rows[0] ?? null;
   });
 
-  // GET /api/settlements — batch-settlement history (the "X blocks to complete N").
-  server.get("/api/settlements", async (request: any) => {
+  // GET /api/exchanges — batch-exchange history (the "X blocks to sell N TOKENX").
+  server.get("/api/exchanges", async (request: any) => {
     const query = request?.query ?? {};
     let limit = Number.parseInt((query as any).limit ?? "", 10);
     if (!Number.isFinite(limit) || limit <= 0) limit = 100;
@@ -42,8 +42,8 @@ export const apiRouter: StartConfigApiRouter = async function (
     if (!Number.isFinite(offset) || offset < 0) offset = 0;
 
     const addr = (query as any).contract ?? midnightContract?.contractAddress;
-    if (!addr) throw new Error("No contract address (deploy the campaign first)");
-    return await getSettlements.run(
+    if (!addr) throw new Error("No contract address (deploy the presale first)");
+    return await getExchanges.run(
       { contract_address: addr, limit, offset },
       dbConn,
     );
