@@ -1,7 +1,6 @@
 import type { HarnessState, Wallet } from "../types";
 import { Card, campaignNames, ConnIndicator, Empty, Mono, shortHash } from "./ui";
 import { Dashboard } from "./Dashboard";
-import { EventLog } from "./EventLog";
 
 /**
  * The persistent, READ-ONLY right-hand column: the contract / chain's state.
@@ -42,7 +41,6 @@ export function ChainColumn({
       <Dashboard state={state} />
       <FunderPool state={state} />
       <BalanceSummary state={state} />
-      <EventLog />
     </aside>
   );
 }

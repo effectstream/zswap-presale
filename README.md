@@ -91,18 +91,20 @@ PRESALE_PRICE=10 PRESALE_TARGET=100 PRESALE_NIGHT_MODE=released PRESALE_TOKEN_NA
 
 ## Using the dashboard
 
-Open **http://localhost:10599**. Left = actor tabs (all writes); right = read-only chain state
-(tokensSold/N with the 90% marker, NIGHT banked, status open/locked, nightMode, funder pool,
-buyer balances, SSE event log). All wallets are harness-managed — no browser wallet needed:
+Open **http://localhost:10599**. Left = actor tabs (all writes); right = a scrollable read-only
+chain-state column (tokensSold/N with the 90% marker, NIGHT banked, status open/locked, nightMode,
+funder pool, buyer balances); a live SSE event console runs full-width along the bottom. All wallets
+are harness-managed — no browser wallet needed:
 
 1. **Deploy** ▸ *operator* — price, target `N`, **nightMode** (locked = pump.fun / released =
    presale), token name.
 2. **Wallets** ▸ *buyer* — create/batch buyers (each funded `price × tokens` NIGHT from the
    dust-capable funder pool); build their NIGHT→TOKENX offers.
 3. **Exchange** ▸ *operator* — **"Start 90% flow"**: the intermediary executes pending offers in
-   ≤16-buyer batches (the balancing batcher pays DUST + submits). Past 90% sold, buyers may
-   self-serve.
-4. **Cancel** ▸ *buyer* — return TOKENX → get NIGHT refunded from the vault (while the sale is open).
+   ≤16-buyer batches (the balancing batcher pays DUST + submits). Past 90% sold, a **per-buyer
+   "Buy"** button lets each pending buyer self-serve their own NIGHT→TOKENX exchange.
+4. **Cancel** ▸ *buyer* — **"Cancel all"**, or a **per-holder "Cancel"** button to return one
+   holder's TOKENX → NIGHT refund from the vault (while the sale is open).
 5. **Withdraw** ▸ *owner* — drain the vault (released mode, after lock; disabled in pump.fun mode).
 
 Scriptable: `POST /api/deploy {price?, target?, nightReleased?, tokenName?}`, `/api/wallets/batch`,
@@ -141,6 +143,8 @@ the harness chunks to `BATCH_SIZE = 16`. See [`docs/SIZING.md`](docs/SIZING.md).
   "Start 90% flow" button. The ideal: buyers post ZSwaps to a DA layer; the sync-node STM detects
   the 90% crossing and auto-triggers the intermediary batcher (documented hooks in
   `packages/node/state-machine.ts`).
-- **Self-serve buy UI** — a browser path for post-90% buyers to build their own exchange.
+- **Client-side self-serve build** — the dashboard now exposes per-buyer **Buy** (post-90%) and
+  per-holder **Cancel** controls, but the offer is still built + proven server-side in the harness;
+  the remaining step is a true in-browser wallet building/proving its own exchange.
 - **`refund` on expiry**, and **mainnet** `*.mainnet.ts` configs with env-sourced secrets.
 ```

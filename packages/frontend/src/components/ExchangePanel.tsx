@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { api } from "../api";
 import { useAction } from "../hooks/useAction";
 import type { HarnessState } from "../types";
@@ -23,6 +24,26 @@ export function ExchangePanel({
   const tokensSold = campaign?.tokensSold ?? 0;
   const threshold90 = campaign?.threshold90 ?? 0;
   const selfServeReached = threshold90 > 0 && tokensSold >= threshold90;
+
+  // Per-buyer self-serve buys (post-90%). One in flight at a time so we never submit two
+  // exchange txs concurrently; `buyBusyId` also disables every other row while one runs.
+  const wallets = state?.wallets ?? [];
+  const walletById = new Map(wallets.map((w) => [w.id, w] as const));
+  const [buyBusyId, setBuyBusyId] = useState<string | null>(null);
+  const [buyError, setBuyError] = useState<{ id: string; msg: string } | null>(null);
+
+  async function selfServeBuy(walletId: string) {
+    setBuyBusyId(walletId);
+    setBuyError(null);
+    try {
+      await api.exchange([walletId]);
+      onChange();
+    } catch (e) {
+      setBuyError({ id: walletId, msg: e instanceof Error ? e.message : String(e) });
+    } finally {
+      setBuyBusyId(null);
+    }
+  }
 
   return (
     <Card
@@ -61,6 +82,55 @@ export function ExchangePanel({
           </>
         )}
       </p>
+
+      {pending.length > 0 ? (
+        <div className="selfserve">
+          <h3 className="batches__title">
+            Self-serve buyers ({pending.length}){" "}
+            {selfServeReached ? (
+              <span className="pill pill--good">open</span>
+            ) : (
+              <span className="pill pill--muted">unlocks at 90%</span>
+            )}
+          </h3>
+          <p className="note note--inline">
+            After 90% sold, each buyer can execute their own NIGHT→{names.token} exchange instead of waiting for the
+            intermediary batch.
+          </p>
+          <ul className="selfserve__list">
+            {pending.map((o) => {
+              const w = walletById.get(o.walletId);
+              const busy = buyBusyId === o.walletId;
+              const err = buyError?.id === o.walletId ? buyError.msg : null;
+              return (
+                <li key={o.id} className="selfserve__row">
+                  <span className="selfserve__who">
+                    {w?.label ?? o.walletId}
+                    <Mono title={w?.shieldedAddress}>{shortHash(w?.shieldedAddress, 6, 4)}</Mono>
+                  </span>
+                  <span className="selfserve__amt">
+                    {o.tokens.toLocaleString()} {names.token} · {o.night.toLocaleString()} NIGHT
+                  </span>
+                  <button
+                    type="button"
+                    className="btn--sm"
+                    onClick={() => void selfServeBuy(o.walletId)}
+                    disabled={buyBusyId !== null || !selfServeReached}
+                    title={
+                      selfServeReached
+                        ? `Self-serve buy ${o.tokens} ${names.token} for this wallet`
+                        : "Self-serve buys unlock once 90% is sold"
+                    }
+                  >
+                    {busy ? "Buying…" : "Buy"}
+                  </button>
+                  {err ? <span className="action-status action-status--error">{err}</span> : null}
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      ) : null}
 
       {resultBatches.length > 0 ? (
         <div className="batches">

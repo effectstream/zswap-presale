@@ -8,6 +8,7 @@ import { OffersPanel } from "./components/OffersPanel";
 import { ExchangePanel } from "./components/ExchangePanel";
 import { CancelPanel } from "./components/CancelPanel";
 import { WithdrawPanel } from "./components/WithdrawPanel";
+import { EventLog } from "./components/EventLog";
 import { ActorChip, ActorLegend, ConnIndicator } from "./components/ui";
 
 export function App() {
@@ -70,6 +71,8 @@ export function App() {
           refresh={refresh}
         />
       </main>
+
+      <EventLog />
 
       <footer className="footer">
         Polls <code>GET /api/state</code> every 3s · all Midnight/ZSwap/wallet operations run server-side in the
