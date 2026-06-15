@@ -27,8 +27,7 @@ import {
   tokenXColor,
   findExactCoin,
   readOnChainCampaign,
-  submitToNode,
-  waitForDust,
+  submitViaBalancer,
   waitForShieldedSync,
   sleep,
   cpkBytes,
@@ -219,26 +218,12 @@ async function cancelOne(
   if (seg.a !== 0n) throw new Error(`NIGHT does not net to 0 in segment 0 (got ${seg.a})`);
   if (seg.b !== 0n) throw new Error(`TOKENX does not net to 0 in segment 0 (got ${seg.b})`);
 
-  // ── Prove, balance (DUST only), sign, finalize, submit ──
+  // ── Prove (intermediary), then forward to the balancing batcher (DUST + submit) ──
   emit("cancel", "proving cancel tx…");
   const merged = await providers.proofProvider.proveTx(cancelUnproven);
-  emit("cancel", "cancel tx proven; balancing (DUST only) + submitting…");
-
-  await waitForDust(master.handle.result.wallet);
-
-  const ttl = new Date(Date.now() + 10 * 60_000);
-  const bound = merged.bind();
-  const recipe = await (master.handle.result.wallet as any).balanceFinalizedTransaction(
-    bound,
-    { shieldedSecretKeys: master.handle.result.zswapSecretKeys, dustSecretKey: master.handle.result.dustSecretKey },
-    { ttl, tokenKindsToBalance: ["dust"] },
-  );
-  const signedRecipe = await (master.handle.result.wallet as any).signRecipe(recipe, (payload: Uint8Array) =>
-    master.handle.result.unshieldedKeystore.signData(payload),
-  );
-  const finalized = await (master.handle.result.wallet as any).finalizeRecipe(signedRecipe);
-  const blockHash = await submitToNode(finalized);
-  emit("cancel", `CANCEL IN BLOCK ${blockHash}`, { blockHash });
+  emit("cancel", "cancel tx proven; forwarding to the balancing batcher (DUST + submit)…");
+  const blockHash = await submitViaBalancer(merged);
+  emit("cancel", `CANCEL SUBMITTED via balancer: ${blockHash}`, { blockHash });
   return blockHash;
 }
 

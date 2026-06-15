@@ -27,8 +27,7 @@ import {
   createShieldedCoinInfo,
   findExactCoin,
   readOnChainCampaign,
-  submitToNode,
-  waitForDust,
+  submitViaBalancer,
   waitForShieldedSync,
   sleep,
   // ledger primitives
@@ -240,26 +239,12 @@ async function exchangeOneBatch(
   if (seg.a !== 0n) throw new Error(`NIGHT does not net to 0 in segment 0 (got ${seg.a})`);
   if (seg.b !== 0n) throw new Error(`TOKENX does not net to 0 in segment 0 (got ${seg.b})`);
 
-  // ── Prove, balance (DUST only), sign, finalize, submit via raw node ──
+  // ── Prove (intermediary), then forward to the balancing batcher (it pays DUST + submits) ──
   emit("exchange", "proving combined exchange tx…");
   const merged = await providers.proofProvider.proveTx(exchangeUnproven);
-  emit("exchange", "combined tx proven; balancing (DUST only) + submitting…");
-
-  await waitForDust(master.handle.result.wallet);
-
-  const exchangeTtl = new Date(Date.now() + 10 * 60_000);
-  const bound = merged.bind();
-  const recipe = await (master.handle.result.wallet as any).balanceFinalizedTransaction(
-    bound,
-    { shieldedSecretKeys: master.handle.result.zswapSecretKeys, dustSecretKey: master.handle.result.dustSecretKey },
-    { ttl: exchangeTtl, tokenKindsToBalance: ["dust"] },
-  );
-  const signedRecipe = await (master.handle.result.wallet as any).signRecipe(recipe, (payload: Uint8Array) =>
-    master.handle.result.unshieldedKeystore.signData(payload),
-  );
-  const finalized = await (master.handle.result.wallet as any).finalizeRecipe(signedRecipe);
-  const blockHash = await submitToNode(finalized);
-  emit("exchange", `EXCHANGE IN BLOCK ${blockHash}`, { blockHash });
+  emit("exchange", "combined tx proven; forwarding to the balancing batcher (DUST + submit)…");
+  const blockHash = await submitViaBalancer(merged);
+  emit("exchange", `EXCHANGE SUBMITTED via balancer: ${blockHash}`, { blockHash });
   return blockHash;
 }
 

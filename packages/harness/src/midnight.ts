@@ -821,6 +821,51 @@ export async function submitToNode(finalized: any): Promise<string> {
   }
 }
 
+/** URL of the operator's balancing-adapter batcher (the second batcher; pays DUST + submits). */
+export const BALANCER_URL = process.env.BALANCER_URL ?? "http://localhost:3334";
+
+/**
+ * Submit a PROVEN, pre-binding ("unbound") merged tx via the balancing-adapter
+ * batcher. The two-batcher split: THIS harness is the intermediary — it builds +
+ * proves the merged exchange/cancel/withdraw tx; the balancer (a separate
+ * MidnightBalancingAdapter process) then adds DUST fees from its OWN wallet
+ * (the operator supplies no NIGHT) and submits. Returns the submitted tx hash.
+ *
+ * Hands the proven tx to POST /send-input as {tx: hex, txStage: "unbound"};
+ * confirmationLevel "wait-receipt" makes the call return once it's on-chain.
+ */
+export async function submitViaBalancer(provenTx: any, timeoutMs = 600_000): Promise<string> {
+  const hex =
+    "0x" + Array.from(provenTx.serialize() as Uint8Array, (b: number) => b.toString(16).padStart(2, "0")).join("");
+  const body = {
+    data: {
+      address: "operator",
+      addressType: 0,
+      input: JSON.stringify({ tx: hex, txStage: "unbound" }),
+      timestamp: new Date().toISOString(),
+      target: "midnight-balancer",
+    },
+    confirmationLevel: "wait-receipt",
+    timeoutMs,
+  };
+  const res = await fetch(`${BALANCER_URL}/send-input`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(timeoutMs + 30_000),
+  });
+  const text = await res.text();
+  if (!res.ok) throw new Error(`balancer /send-input ${res.status}: ${text.slice(0, 400)}`);
+  let out: any;
+  try {
+    out = JSON.parse(text);
+  } catch {
+    throw new Error(`balancer returned non-JSON: ${text.slice(0, 200)}`);
+  }
+  if (!out.success) throw new Error(`balancer reported failure: ${text.slice(0, 400)}`);
+  return out.transactionHash ?? "(submitted via balancer)";
+}
+
 // ────────────────────────────────────────────────────────────────────────────
 // Re-exports the modules need
 // ────────────────────────────────────────────────────────────────────────────

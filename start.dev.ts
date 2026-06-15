@@ -84,8 +84,20 @@ export default {
     },
 
     {
+      name: "balancer",
+      description: "Balancing-adapter batcher — pays DUST fees + submits the operator's proven txs (port 3334)",
+      args: ["run", "packages/batcher/batcher.dev.ts"],
+      waitToExit: false,
+      type: "system-dependency",
+      env: { MIDNIGHT_STORAGE_PASSWORD: "YourPasswordMy1!" },
+      link: "http://localhost:3334",
+      stopProcessAtPort: [3334],
+      dependsOn: [...midnightDeps],
+    },
+
+    {
       name: "harness",
-      description: "Preorder test-harness API — wallets, batch ZSwaps, settle, redeem (port 3340)",
+      description: "Presale intermediary + buyer simulator API — wallets, offers, exchange/cancel/withdraw (port 3340)",
       args: ["run", "packages/harness/server.ts"],
       waitToExit: false,
       type: "system-dependency",

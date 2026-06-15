@@ -17,8 +17,7 @@ import { createWitnesses } from "@midnight-preorder/contract-preorder";
 import {
   PRIVATE_STATE_ID,
   readOnChainCampaign,
-  submitToNode,
-  waitForDust,
+  submitViaBalancer,
   sleep,
   cpkBytes,
   ContractCallPrototype,
@@ -112,26 +111,12 @@ export async function withdraw(): Promise<WithdrawResult> {
 
   // No buyer legs — the contract's sendShielded sends the whole vault to recipient.
 
-  // ── Prove, balance (DUST only), sign, finalize, submit ──
+  // ── Prove (owner), then forward to the balancing batcher (DUST + submit) ──
   emit("withdraw", "proving withdraw tx…");
   const merged = await providers.proofProvider.proveTx(withdrawUnproven);
-  emit("withdraw", "withdraw tx proven; balancing (DUST only) + submitting…");
-
-  await waitForDust(master.handle.result.wallet);
-
-  const ttl = new Date(Date.now() + 10 * 60_000);
-  const bound = merged.bind();
-  const recipe = await (master.handle.result.wallet as any).balanceFinalizedTransaction(
-    bound,
-    { shieldedSecretKeys: master.handle.result.zswapSecretKeys, dustSecretKey: master.handle.result.dustSecretKey },
-    { ttl, tokenKindsToBalance: ["dust"] },
-  );
-  const signedRecipe = await (master.handle.result.wallet as any).signRecipe(recipe, (payload: Uint8Array) =>
-    master.handle.result.unshieldedKeystore.signData(payload),
-  );
-  const finalized = await (master.handle.result.wallet as any).finalizeRecipe(signedRecipe);
-  const blockHash = await submitToNode(finalized);
-  emit("withdraw", `WITHDRAW IN BLOCK ${blockHash}`, { blockHash });
+  emit("withdraw", "withdraw tx proven; forwarding to the balancing batcher (DUST + submit)…");
+  const blockHash = await submitViaBalancer(merged);
+  emit("withdraw", `WITHDRAW SUBMITTED via balancer: ${blockHash}`, { blockHash });
 
   // Verify nightReceived drained to 0.
   const applied = await waitForApply(providers, contractAddress);
