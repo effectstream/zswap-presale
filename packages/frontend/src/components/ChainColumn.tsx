@@ -89,7 +89,6 @@ function BalanceSummary({ state }: { state: HarnessState | null }) {
   const names = campaignNames(state?.campaign, true);
 
   const totalNight = buyers.reduce((s, w) => s + (w.night || 0), 0);
-  const totalTickets = buyers.reduce((s, w) => s + (w.tickets || 0), 0);
   const totalTokens = buyers.reduce((s, w) => s + (w.tokens || 0), 0);
 
   return (
@@ -109,7 +108,6 @@ function BalanceSummary({ state }: { state: HarnessState | null }) {
                 <tr>
                   <th>Buyer</th>
                   <th className="num">NIGHT</th>
-                  <th className="num">{names.ticket}</th>
                   <th className="num">{names.token}</th>
                 </tr>
               </thead>
@@ -120,7 +118,6 @@ function BalanceSummary({ state }: { state: HarnessState | null }) {
                 <tr className="row--total">
                   <td>Total ({buyers.length})</td>
                   <td className="num">{totalNight.toLocaleString()}</td>
-                  <td className="num">{totalTickets.toLocaleString()}</td>
                   <td className="num">{totalTokens.toLocaleString()}</td>
                 </tr>
               </tbody>
@@ -132,14 +129,13 @@ function BalanceSummary({ state }: { state: HarnessState | null }) {
   );
 }
 
-function BalanceRow({ w, names }: { w: Wallet; names: { ticket: string; token: string } }) {
+function BalanceRow({ w, names }: { w: Wallet; names: { token: string } }) {
   return (
     <tr>
       <td title={w.shieldedAddress}>
         {w.label} <Mono title={w.shieldedAddress}>{shortHash(w.shieldedAddress, 6, 4)}</Mono>
       </td>
       <td className="num val--buyer">{w.night.toLocaleString()}</td>
-      <td className="num" title={`${w.tickets.toLocaleString()} ${names.ticket}`}>{w.tickets.toLocaleString()}</td>
       <td className="num" title={`${w.tokens.toLocaleString()} ${names.token}`}>{w.tokens.toLocaleString()}</td>
     </tr>
   );

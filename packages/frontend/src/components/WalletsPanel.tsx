@@ -17,7 +17,8 @@ export function WalletsPanel({
   const funders = wallets.filter((w) => w.role === "funder");
   const names = campaignNames(state?.campaign, true);
 
-  // Batch-create form.
+  // Batch-create form. NOTE: the API fields are min/maxTickets (the contract), but
+  // they carry the buyer's intended TOKENX count range — labelled "tokens" in the UI.
   const [count, setCount] = useState(8);
   const [minTickets, setMinTickets] = useState(1);
   const [maxTickets, setMaxTickets] = useState(20);
@@ -37,7 +38,7 @@ export function WalletsPanel({
   return (
     <Card
       title="Wallets"
-      subtitle="Buyers hold NIGHT and intended ticket counts; the operator + funders hold DUST (fees), not NIGHT."
+      subtitle="Buyers hold NIGHT and an intended TOKENX count; the operator + funders hold DUST (fees), not NIGHT."
       right={
         <>
           <span className="pill">{buyers.length} buyers</span>
@@ -60,11 +61,11 @@ export function WalletsPanel({
               <input type="number" min={1} value={count} onChange={(e) => setCount(+e.target.value)} />
             </label>
             <label>
-              Min tickets
+              Min tokens
               <input type="number" min={1} value={minTickets} onChange={(e) => setMinTickets(+e.target.value)} />
             </label>
             <label>
-              Max tickets
+              Max tokens
               <input type="number" min={1} value={maxTickets} onChange={(e) => setMaxTickets(+e.target.value)} />
             </label>
           </div>
@@ -147,7 +148,6 @@ export function WalletsPanel({
                 <th>Role</th>
                 <th>Shielded address</th>
                 <th className="num">NIGHT</th>
-                <th className="num">{names.ticket}</th>
                 <th className="num">{names.token}</th>
               </tr>
             </thead>
@@ -167,10 +167,10 @@ export function WalletsPanel({
   );
 }
 
-function WalletRow({ w, names }: { w: Wallet; names: { ticket: string; token: string } }) {
+function WalletRow({ w, names }: { w: Wallet; names: { token: string } }) {
   const isMaster = w.role === "master";
   const isFunder = w.role === "funder";
-  // Master + funders pay fees in DUST and don't hold campaign NIGHT.
+  // Master + funders pay fees in DUST and don't hold presale NIGHT.
   const dustRole = isMaster || isFunder;
   const rowClass = isMaster ? "row--master" : isFunder ? "row--funder" : undefined;
   return (
@@ -192,7 +192,6 @@ function WalletRow({ w, names }: { w: Wallet; names: { ticket: string; token: st
         <Mono title={w.shieldedAddress}>{shortHash(w.shieldedAddress, 10, 6)}</Mono>
       </td>
       <td className="num">{dustRole ? <span className="muted">DUST only</span> : w.night.toLocaleString()}</td>
-      <td className="num" title={`${w.tickets.toLocaleString()} ${names.ticket}`}>{w.tickets.toLocaleString()}</td>
       <td className="num" title={`${w.tokens.toLocaleString()} ${names.token}`}>{w.tokens.toLocaleString()}</td>
     </tr>
   );

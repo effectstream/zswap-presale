@@ -1,8 +1,8 @@
 import type { Actor } from "./ui";
 import { ActorChip } from "./ui";
 
-/** The four actor-perspective tabs in the main pane. */
-export type TabId = "deploy" | "wallets" | "settlement" | "redeem";
+/** The five actor-perspective tabs in the main pane. */
+export type TabId = "deploy" | "wallets" | "exchange" | "cancel" | "withdraw";
 
 interface TabDef {
   id: TabId;
@@ -13,10 +13,11 @@ interface TabDef {
 
 /** Tab order + which actor drives each view (drives the per-tab color accent). */
 export const TABS: readonly TabDef[] = [
-  { id: "deploy", label: "Deploy", actor: "operator", hint: "Operator deploys the campaign contract" },
+  { id: "deploy", label: "Deploy", actor: "operator", hint: "Operator deploys the presale contract" },
   { id: "wallets", label: "Wallets", actor: "buyer", hint: "Buyers (and funders) — create, fund, inspect" },
-  { id: "settlement", label: "Settlement", actor: "operator", hint: "Operator builds offers & settles batches" },
-  { id: "redeem", label: "Redeem", actor: "buyer", hint: "Buyers redeem tickets for tokens" },
+  { id: "exchange", label: "Exchange", actor: "operator", hint: "Intermediary executes NIGHT→TOKENX offers" },
+  { id: "cancel", label: "Cancel", actor: "buyer", hint: "Holders return TOKENX for a NIGHT refund" },
+  { id: "withdraw", label: "Withdraw", actor: "operator", hint: "Owner drains the vault (released mode)" },
 ] as const;
 
 /**

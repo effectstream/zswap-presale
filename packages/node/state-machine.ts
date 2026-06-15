@@ -70,6 +70,22 @@ stm.addStateTransition("preorder-state", function* (data) {
       }
     }
   }
+
+  // ── FUTURE (not built): STM-driven auto-trigger of the intermediary batcher ──
+  // Today the operator starts the "90% flow" with a UI button. The ideal is to detect
+  // the threshold crossing HERE and have the intermediary batcher auto-start:
+  //
+  //   if (snapshot.tokensSold >= snapshot.threshold90) {
+  //     // Fire EXACTLY ONCE — gate on an idempotent DB flag (a UNIQUE row, like the
+  //     // exchange_snapshot dedupe above) so a re-index doesn't re-fire, then publish
+  //     // to the MQTT broker (@effectstream/node-sdk events / EventManager). The
+  //     // intermediary batcher, subscribed cross-process, reads the DB-backed pending
+  //     // ZSwaps and executes — replacing the manual /api/exchange button.
+  //   }
+  //
+  // The other half of the ideal: users post their ZSwap offers to a DA layer; an
+  // ingestion step parses + verifies them into the pending set the intermediary reads
+  // (instead of the harness building + submitting the offers directly, as it does now).
 });
 
 export const gameStateTransitions: StartConfigGameStateTransitions = function* (

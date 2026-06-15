@@ -1,146 +1,103 @@
 import { test, expect } from "@playwright/test";
 
 /**
- * Headless browser tests for the preorder ops dashboard, driven against the LIVE
- * stack (`bun run dev`). Two groups:
+ * Headless-browser tests for the ZSwap-presale dashboard, driven against the LIVE
+ * stack (`bun run dev`: midnight node/indexer/proof + the harness intermediary on
+ * :3340 + the balancing-adapter batcher on :3334 + this dashboard on :10599).
  *
- *  1. Structure & data contract — fast, read-only, state-agnostic (re-runnable).
- *     Verifies the actor-tab layout, the read-only chain column, and that the
- *     harness' string-encoded campaign state is normalized for the UI (the status
- *     badge renders a real label, not "#open"/blank).
- *
- *  2. Full lifecycle — deploys a small named campaign and drives it through the
- *     tabs (deploy → wallets → settlement → redeem), asserting the on-chain names
- *     surface and that redemption UNLOCKS once the campaign completes (status===1).
- *     Slower (real proving) and mutates shared chain state, so it runs last.
+ *  1. Structure — fast, read-only, state-agnostic (re-runnable).
+ *  2. Lifecycle (released) — deploys via the API, then drives the "Start 90% flow"
+ *     button (the intermediary executes the exchange → the balancer pays DUST +
+ *     submits), reaches lock, and the owner withdraws the vault — all via the UI.
+ *  3. Locked (pump.fun) mode — withdraw is disabled (NIGHT can never leave).
  */
 
-const TAB_NAMES = ["Deploy", "Wallets", "Settlement", "Redeem"] as const;
+const HARNESS = "http://localhost:3340";
+const TABS = ["Deploy", "Wallets", "Exchange", "Cancel", "Withdraw"] as const;
 
-test.describe("Dashboard — structure & data contract (read-only)", () => {
-  test("loads, shows the title, and connects to the harness with no console errors", async ({ page }) => {
+test.describe("Presale dashboard — structure & data contract", () => {
+  test("loads, connects to the harness, no console errors", async ({ page }) => {
     const errors: string[] = [];
     page.on("console", (m) => {
       if (m.type() === "error") errors.push(m.text());
     });
     page.on("pageerror", (e) => errors.push(`pageerror: ${e.message}`));
-
     await page.goto("/");
-    await expect(page.getByRole("heading", { name: "Midnight Preorder" })).toBeVisible();
-    // Harness is up → connection indicator flips to "Connected" within a poll or two.
     await expect(page.getByText("Connected").first()).toBeVisible({ timeout: 20_000 });
-    // The "not connected" error banner must be absent.
     await expect(page.getByText("Harness not connected")).toHaveCount(0);
-
-    expect(errors, `console/page errors during load:\n${errors.join("\n")}`).toEqual([]);
+    expect(errors, `console/page errors:\n${errors.join("\n")}`).toEqual([]);
   });
 
-  test("renders the four actor tabs and switches the active panel", async ({ page }) => {
+  test("renders the 5 presale actor tabs, the Start-90%-flow button, and the withdraw button", async ({ page }) => {
     await page.goto("/");
-    for (const name of TAB_NAMES) {
-      await expect(page.getByRole("tab", { name })).toBeVisible();
-    }
-
-    // Default tab = Deploy (operator).
-    await expect(page.getByRole("heading", { name: "Deploy Campaign" })).toBeVisible();
-
-    await page.getByRole("tab", { name: "Wallets" }).click();
-    await expect(page.getByText("Batch create buyers")).toBeVisible();
-
-    await page.getByRole("tab", { name: "Settlement" }).click();
-    await expect(page.getByRole("heading", { name: "Build Offers" })).toBeVisible();
-    await expect(page.getByRole("heading", { name: "Settle", exact: true })).toBeVisible();
-
-    await page.getByRole("tab", { name: "Redeem" }).click();
-    await expect(page.getByRole("heading", { name: "Redeem", exact: true })).toBeVisible();
+    for (const name of TABS) await expect(page.getByRole("tab", { name })).toBeVisible();
+    await page.getByRole("tab", { name: "Exchange" }).click();
+    await expect(page.getByRole("button", { name: "Start 90% flow" })).toBeVisible();
+    await page.getByRole("tab", { name: "Withdraw" }).click();
+    await expect(page.getByRole("button", { name: /Withdraw vault/ })).toBeVisible();
   });
 
-  test("the right column is read-only chain state (funder pool + balances, no write buttons)", async ({ page }) => {
+  test("right column is read-only presale chain state with a valid status badge", async ({ page }) => {
     await page.goto("/");
     const col = page.locator("aside.chain");
     await expect(col).toBeVisible();
-    await expect(col.getByText("read-only")).toBeVisible();
-    await expect(col.getByRole("heading", { name: "Funder pool" })).toBeVisible();
-    await expect(col.getByRole("heading", { name: "Buyer balances" })).toBeVisible();
-    await expect(col.getByText(/\d+\/\d+ dust-ready/)).toBeVisible();
-
-    // The ONLY control in the read-only column is Refresh — no action buttons.
-    await expect(col.getByRole("button", { name: "Refresh" })).toBeVisible();
-    await expect(
-      col.getByRole("button", { name: /Settle|Deploy|Create|Build offers|Redeem|Fund/i }),
-    ).toHaveCount(0);
-  });
-
-  test("status badge renders a real label (string→code normalizer)", async ({ page }) => {
-    await page.goto("/");
-    // The chain column's Dashboard renders <StatusBadge>. The harness sends status
-    // as a NAME ("open"/...); the api normalizer maps it to 0|1|2 so the badge shows
-    // "Open"/"Complete"/"Failed" — never "#open" or an empty badge (the bug we fixed).
+    // The status badge maps the harness' "open"/"locked" → a real label (Open/Locked).
     const badge = page.locator(".badge").first();
     await expect(badge).toBeVisible({ timeout: 20_000 });
-    await expect(badge).toHaveText(/^(Open|Complete|Failed)$/);
-  });
-
-  test("the actor color legend names all four actors", async ({ page }) => {
-    await page.goto("/");
-    const legend = page.locator(".legend");
-    await expect(legend).toBeVisible();
-    for (const actor of ["Operator", "Buyer", "Funder", "Contract"]) {
-      await expect(legend.getByText(actor, { exact: true })).toBeVisible();
-    }
+    await expect(badge).toHaveText(/^(Open|Locked)$/);
   });
 });
 
-test.describe("Full lifecycle through the UI (deploy → wallets → settle → redeem)", () => {
-  test("a named campaign settles and then redemption unlocks + completes", async ({ page }) => {
-    test.setTimeout(360_000); // real proving for deploy + fund + settle + redeem
-
-    const TOKEN = "Mango";
-    const TICKET = "Ticket-Mango";
+test.describe("Presale lifecycle via the UI (released → exchange → lock → withdraw)", () => {
+  test("Start-90%-flow drives the two-batcher exchange to lock; the owner then withdraws", async ({ page }) => {
+    test.setTimeout(420_000);
+    // ── Setup via the API: deploy (released, target 6, MANGO), fund 2 buyers x3, build offers ──
+    const dep = await page.request.post(`${HARNESS}/api/deploy`, {
+      data: { price: 10, target: 6, nightReleased: true, tokenName: "MANGO" },
+      timeout: 220_000,
+    });
+    expect(dep.ok(), `deploy: ${dep.status()}`).toBeTruthy();
+    const bat = await page.request.post(`${HARNESS}/api/wallets/batch`, {
+      data: { count: 2, minTickets: 3, maxTickets: 3 },
+      timeout: 290_000,
+    });
+    expect(bat.ok(), `wallets/batch: ${bat.status()}`).toBeTruthy();
+    const ob = await page.request.post(`${HARNESS}/api/offers/build`, { data: {}, timeout: 180_000 });
+    expect(ob.ok(), `offers/build: ${ob.status()}`).toBeTruthy();
 
     await page.goto("/");
     await expect(page.getByText("Connected").first()).toBeVisible({ timeout: 20_000 });
 
-    // ── 1. DEPLOY a small named campaign (target 2 → completes in one batch) ──
-    await page.getByRole("tab", { name: "Deploy" }).click();
-    await page.getByLabel("Price (NIGHT/ticket)").fill("1");
-    await page.getByLabel("Target tickets").fill("2");
-    await page.getByLabel("Ticket name", { exact: true }).fill(TICKET);
-    await page.getByLabel("Token name", { exact: true }).fill(TOKEN);
-    await page.getByRole("button", { name: /deploy/i }).click();
+    // ── UI: Exchange tab → "Start 90% flow" (intermediary proves → balancer submits) ──
+    await page.getByRole("tab", { name: "Exchange" }).click();
+    await expect(page.getByText(/2 pending/).first()).toBeVisible({ timeout: 30_000 });
+    await page.getByRole("button", { name: "Start 90% flow" }).click();
+    await expect(page.getByText(/Exchanged in \d+ block/)).toBeVisible({ timeout: 200_000 });
+    // 6 sold == target 6 → sale locks (chain-column badge).
+    await expect(page.locator(".badge").first()).toHaveText("Locked", { timeout: 120_000 });
 
-    // The names round-trip: deploy arg → Opaque<"string"> ledger → /api/state →
-    // normalizer → UI. "Mango" appears once the new campaign is read back.
-    await expect(page.getByText(TOKEN).first()).toBeVisible({ timeout: 90_000 });
+    // ── UI: Withdraw tab → owner drains the vault (released + locked) ──
+    await page.getByRole("tab", { name: "Withdraw" }).click();
+    const wbtn = page.getByRole("button", { name: /Withdraw vault/ });
+    await expect(wbtn).toBeEnabled({ timeout: 30_000 });
+    await wbtn.click();
+    await expect(page.getByText(/Withdrew .* NIGHT/)).toBeVisible({ timeout: 200_000 });
+    await expect(page.getByRole("heading", { name: /Withdrawal history \(\d+\)/ })).toBeVisible();
+  });
+});
 
-    // ── 2. WALLETS: batch-create 2 buyers × 1 ticket (= target). Funded by master. ──
-    await page.getByRole("tab", { name: "Wallets" }).click();
-    await page.getByLabel("Count", { exact: true }).fill("2");
-    await page.getByLabel("Min tickets").fill("1");
-    await page.getByLabel("Max tickets").fill("1");
-    await page.getByRole("button", { name: /Create 2 wallets/ }).click();
-    // The batch endpoint creates AND funds before returning → "Created 2".
-    await expect(page.getByText("Created 2")).toBeVisible({ timeout: 180_000 });
-
-    // ── 3. SETTLEMENT: build offers, then settle the batch ──
-    await page.getByRole("tab", { name: "Settlement" }).click();
-    await page.getByRole("button", { name: /Build offers/ }).click();
-    await expect(page.getByText("Built 2")).toBeVisible({ timeout: 120_000 });
-
-    await page.getByRole("button", { name: "Settle all pending" }).click();
-    await expect(page.getByText(/Settled in \d+ block/)).toBeVisible({ timeout: 180_000 });
-    // settlement result shows the buyer COUNT (2), not the wallet-id array (the fix)
-    await expect(page.locator(".batch--operator").getByText(/2\s+buyers/)).toBeVisible();
-    // campaign flips to complete in the read-only badge
-    await expect(page.locator(".badge").first()).toHaveText("Complete", { timeout: 120_000 });
-
-    // ── 4. REDEEM: unlocked now that status === 1 (the redeem-unlock fix) ──
-    await page.getByRole("tab", { name: "Redeem" }).click();
-    const redeemBtn = page.getByRole("button", { name: /Redeem/ });
-    await expect(redeemBtn).toBeEnabled({ timeout: 30_000 });
-    await redeemBtn.click();
-    await expect(page.getByText(/Redeemed in \d+ block/)).toBeVisible({ timeout: 180_000 });
-    // redemption history records the batch
-    await expect(page.getByRole("heading", { name: /Redemption history \(\d+\)/ })).toBeVisible();
+test.describe("Locked (pump.fun) mode", () => {
+  test("withdraw is disabled when NIGHT is locked", async ({ page }) => {
+    test.setTimeout(260_000);
+    const dep = await page.request.post(`${HARNESS}/api/deploy`, {
+      data: { price: 10, target: 6, nightReleased: false, tokenName: "PUMP" },
+      timeout: 220_000,
+    });
+    expect(dep.ok(), `deploy: ${dep.status()}`).toBeTruthy();
+    await page.goto("/");
+    await expect(page.getByText("Connected").first()).toBeVisible({ timeout: 20_000 });
+    await page.getByRole("tab", { name: "Withdraw" }).click();
+    await expect(page.getByRole("button", { name: /Withdraw vault/ })).toBeDisabled();
+    await expect(page.getByText(/pump\.fun mode/i)).toBeVisible();
   });
 });

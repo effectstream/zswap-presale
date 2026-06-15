@@ -5,8 +5,9 @@ import { ChainColumn } from "./components/ChainColumn";
 import { WalletsPanel } from "./components/WalletsPanel";
 import { DeployPanel } from "./components/DeployPanel";
 import { OffersPanel } from "./components/OffersPanel";
-import { SettlePanel } from "./components/SettlePanel";
-import { RedeemPanel } from "./components/RedeemPanel";
+import { ExchangePanel } from "./components/ExchangePanel";
+import { CancelPanel } from "./components/CancelPanel";
+import { WithdrawPanel } from "./components/WithdrawPanel";
 import { ActorChip, ActorLegend, ConnIndicator } from "./components/ui";
 
 export function App() {
@@ -21,8 +22,8 @@ export function App() {
             ◐
           </span>
           <div>
-            <h1 className="topbar__title">Midnight Preorder</h1>
-            <p className="topbar__sub">Settlement ops dashboard · thin client for the test harness</p>
+            <h1 className="topbar__title">Midnight ZSwap Presale</h1>
+            <p className="topbar__sub">Presale ops dashboard · thin client for the test harness</p>
           </div>
         </div>
         <div className="topbar__status">
@@ -55,8 +56,9 @@ export function App() {
           <div className="shell__panels" role="tabpanel">
             {tab === "deploy" ? <DeployTab state={state} refresh={refresh} /> : null}
             {tab === "wallets" ? <WalletsTab state={state} refresh={refresh} /> : null}
-            {tab === "settlement" ? <SettlementTab state={state} refresh={refresh} /> : null}
-            {tab === "redeem" ? <RedeemTab state={state} refresh={refresh} /> : null}
+            {tab === "exchange" ? <ExchangeTab state={state} refresh={refresh} /> : null}
+            {tab === "cancel" ? <CancelTab state={state} refresh={refresh} /> : null}
+            {tab === "withdraw" ? <WithdrawTab state={state} refresh={refresh} /> : null}
           </div>
         </section>
 
@@ -98,7 +100,9 @@ function TabHeader({ actor, children }: { actor: Parameters<typeof ActorChip>[0]
 function DeployTab({ state, refresh }: TabProps) {
   return (
     <div className="tabview" data-actor="operator">
-      <TabHeader actor="operator">The operator deploys the campaign contract and names its ticket / token.</TabHeader>
+      <TabHeader actor="operator">
+        The operator deploys the presale contract, sets price &amp; supply, picks the NIGHT mode, and names the token.
+      </TabHeader>
       <DeployPanel state={state} onChange={refresh} />
     </div>
   );
@@ -108,7 +112,7 @@ function WalletsTab({ state, refresh }: TabProps) {
   return (
     <div className="tabview" data-actor="buyer">
       <TabHeader actor="buyer">
-        Buyers hold NIGHT and intended ticket counts. Funders (fee-payers) are shown distinctly with a DUST
+        Buyers hold NIGHT and an intended token count. Funders (fee-payers) are shown distinctly with a DUST
         indicator.
       </TabHeader>
       <WalletsPanel state={state} onChange={refresh} />
@@ -116,23 +120,35 @@ function WalletsTab({ state, refresh }: TabProps) {
   );
 }
 
-function SettlementTab({ state, refresh }: TabProps) {
+function ExchangeTab({ state, refresh }: TabProps) {
   return (
     <div className="tabview" data-actor="operator">
       <TabHeader actor="operator">
-        The operator gathers funded buyers, builds their offers, then settles them in ≤16-buyer batches.
+        The intermediary gathers funded buyers, builds their NIGHT→TOKENX offers, then executes them in batches
+        (the &quot;Start 90% flow&quot;).
       </TabHeader>
       <OffersPanel state={state} onChange={refresh} />
-      <SettlePanel state={state} onChange={refresh} />
+      <ExchangePanel state={state} onChange={refresh} />
     </div>
   );
 }
 
-function RedeemTab({ state, refresh }: TabProps) {
+function CancelTab({ state, refresh }: TabProps) {
   return (
     <div className="tabview" data-actor="buyer">
-      <TabHeader actor="buyer">Once the campaign completes, buyers redeem their tickets for tokens.</TabHeader>
-      <RedeemPanel state={state} onChange={refresh} />
+      <TabHeader actor="buyer">While the sale is open, holders may return their TOKENX for a NIGHT refund.</TabHeader>
+      <CancelPanel state={state} onChange={refresh} />
+    </div>
+  );
+}
+
+function WithdrawTab({ state, refresh }: TabProps) {
+  return (
+    <div className="tabview" data-actor="operator">
+      <TabHeader actor="operator">
+        In released (presale) mode, the owner drains the vault once the sale locks. Disabled in pump.fun mode.
+      </TabHeader>
+      <WithdrawPanel state={state} onChange={refresh} />
     </div>
   );
 }

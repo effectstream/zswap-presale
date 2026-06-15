@@ -2,7 +2,7 @@ import { useState } from "react";
 import { api } from "../api";
 import { useAction } from "../hooks/useAction";
 import type { HarnessState } from "../types";
-import { ActionStatus, campaignNames, Card, Mono, Stat } from "./ui";
+import { ActionStatus, campaignNames, Card, Mono, Stat, StatusBadge } from "./ui";
 
 export function DeployPanel({
   state,
@@ -17,15 +17,15 @@ export function DeployPanel({
 
   const [price, setPrice] = useState(10);
   const [target, setTarget] = useState(100);
-  const [ticketName, setTicketName] = useState("");
+  const [nightReleased, setNightReleased] = useState(false);
   const [tokenName, setTokenName] = useState("");
 
   const deploy = useAction(api.deploy, onChange);
 
   return (
     <Card
-      title="Deploy Campaign"
-      subtitle="Deploy the preorder contract: price (NIGHT per ticket), the ticket target, and the names the minted ticket / redeemable token carry."
+      title="Deploy Presale"
+      subtitle="Deploy the presale contract: price (NIGHT per TOKENX), the token target N, the NIGHT mode (locked = pump.fun / released = owner-withdrawable), and the issued token's name."
       right={deployed ? <span className="pill pill--good">deployed</span> : <span className="pill">not deployed</span>}
     >
       <form
@@ -35,30 +35,28 @@ export function DeployPanel({
           void deploy.run({
             price,
             target,
-            ticketName: ticketName.trim() || undefined,
+            nightReleased,
             tokenName: tokenName.trim() || undefined,
           });
         }}
       >
         <div className="form__row">
           <label>
-            Price (NIGHT/ticket)
+            Price (NIGHT/TOKENX)
             <input type="number" min={1} value={price} onChange={(e) => setPrice(+e.target.value)} />
           </label>
           <label>
-            Target tickets
+            Target tokens (N)
             <input type="number" min={1} value={target} onChange={(e) => setTarget(+e.target.value)} />
           </label>
         </div>
         <div className="form__row">
-          <label>
-            Ticket name
-            <input
-              type="text"
-              value={ticketName}
-              placeholder="Ticket-Batata"
-              onChange={(e) => setTicketName(e.target.value)}
-            />
+          <label className="form__grow">
+            NIGHT mode
+            <select value={nightReleased ? "released" : "locked"} onChange={(e) => setNightReleased(e.target.value === "released")}>
+              <option value="locked">Locked — pump.fun (NIGHT stays in vault)</option>
+              <option value="released">Released — presale (owner can withdraw)</option>
+            </select>
           </label>
           <label>
             Token name
@@ -89,10 +87,11 @@ export function DeployPanel({
         </div>
         <div className="stats stats--compact">
           <Stat label="Price" value={campaign ? `${campaign.price} NIGHT` : "—"} />
-          <Stat label="Target" value={campaign ? campaign.targetTickets.toLocaleString() : "—"} />
-          <Stat label="Minted" value={campaign ? campaign.ticketsMinted.toLocaleString() : "—"} />
-          <Stat label="Ticket name" value={campaign ? names.ticket : "—"} />
+          <Stat label="Target (N)" value={campaign ? campaign.targetTokens.toLocaleString() : "—"} />
+          <Stat label="90% threshold" value={campaign ? campaign.threshold90.toLocaleString() : "—"} />
           <Stat label="Token name" value={campaign ? names.token : "—"} />
+          <Stat label="NIGHT mode" value={campaign ? (campaign.nightMode === 1 ? "Released (presale)" : "Locked (pump.fun)") : "—"} />
+          <Stat label="Status" value={campaign ? <StatusBadge status={campaign.status} /> : "—"} />
         </div>
       </div>
     </Card>

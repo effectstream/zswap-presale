@@ -1,25 +1,36 @@
-// Types mirroring the preorder test-harness HTTP API contract (base /api, JSON).
+// Types mirroring the ZSwap-presale test-harness HTTP API contract (base /api, JSON).
 // The harness performs all Midnight/ZSwap/wallet operations server-side; the browser
 // only consumes these shapes.
 
-/** Campaign status codes as emitted by the on-chain contract. */
-export type CampaignStatus = 0 | 1 | 2; // 0=open, 1=complete, 2=failed
+/** Sale status codes. 0=open (cancels allowed), 1=locked (sale complete at N·P NIGHT). */
+export type CampaignStatus = 0 | 1; // 0=open, 1=locked
+
+/** Whether the banked NIGHT is locked forever (pump.fun) or owner-withdrawable (presale). */
+export type NightMode = 0 | 1; // 0=locked, 1=released
 
 export interface Campaign {
+  /** NIGHT charged per TOKENX. */
   price: number;
-  targetTickets: number;
-  ticketsMinted: number;
+  /** Total TOKENX the contract issues (N). */
+  targetTokens: number;
+  /** The 90% self-serve threshold (in TOKENX). */
+  threshold90: number;
+  /** TOKENX bought so far. */
+  tokensSold: number;
+  /** NIGHT banked in the vault so far. */
   nightReceived: number;
-  settlements: number;
-  ticketsRedeemed: number;
+  /** 0=open (cancels allowed) · 1=locked (sale complete). */
   status: CampaignStatus;
-  vaultValue: number;
-  /** Human-readable name of the minted ticket (e.g. "Ticket-Batata"). Optional —
-   *  the harness may not return it yet; the UI falls back to "Ticket(s)". */
-  ticketName?: string;
-  /** Human-readable name of the redeemable token (e.g. "Batata"). Optional —
-   *  falls back to "Token(s)". */
+  /** Count of executed exchange batches. */
+  exchangeCount: number;
+  /** Count of executed cancel batches. */
+  cancelCount: number;
+  /** 0=locked (pump.fun, NIGHT never leaves) · 1=released (owner withdraws after lock). */
+  nightMode: NightMode;
+  /** Human-readable name of the issued token (e.g. "Batata"). Optional — falls back to "TOKENX". */
   tokenName?: string;
+  /** NIGHT currently held by the vault. */
+  vaultValue: number;
 }
 
 export type WalletRole = "master" | "buyer" | "funder";
@@ -30,25 +41,38 @@ export interface Wallet {
   role: WalletRole;
   shieldedAddress: string;
   night: number;
-  tickets: number;
+  /** TOKENX held by the wallet. */
   tokens: number;
   /** funders/master only: whether the wallet holds DUST (can submit / pay fees). */
   hasDust?: boolean;
 }
 
-export type OfferKind = "settle" | "redeem";
+/** A buyer's NIGHT→TOKENX exchange offer, or a holder's TOKENX→NIGHT cancel. */
+export type OfferKind = "exchange" | "cancel";
 export type OfferStatus = "pending" | "settled";
 
 export interface Offer {
   id: string;
   walletId: string;
-  tickets: number;
+  tokens: number;
   night: number;
   kind: OfferKind;
   status: OfferStatus;
 }
 
-export interface Settlement {
+/** A recorded exchange batch (the intermediary executed pending NIGHT→TOKENX offers). */
+export interface Exchange {
+  id: string;
+  /** number of buyers in the batch (the harness sends an id array; normalized to a count). */
+  buyers: number;
+  totalToken: number;
+  totalNight: number;
+  blockHash: string;
+  at: number;
+}
+
+/** A recorded cancel batch (holders returned TOKENX for a NIGHT refund). */
+export interface Cancel {
   id: string;
   buyers: number;
   totalToken: number;
@@ -57,10 +81,10 @@ export interface Settlement {
   at: number;
 }
 
-export interface Redemption {
+/** A recorded owner withdrawal (vault drained in released mode after the sale locks). */
+export interface Withdrawal {
   id: string;
-  buyers: number;
-  totalTicket: number;
+  totalNight: number;
   blockHash: string;
   at: number;
 }
@@ -72,8 +96,9 @@ export interface HarnessState {
   campaign: Campaign | null;
   wallets: Wallet[];
   offers: Offer[];
-  settlements: Settlement[];
-  redemptions: Redemption[];
+  exchanges: Exchange[];
+  cancels: Cancel[];
+  withdrawals: Withdrawal[];
 }
 
 // ── Request / response shapes for the action endpoints ──────────────────────
@@ -81,9 +106,9 @@ export interface HarnessState {
 export interface DeployBody {
   price?: number;
   target?: number;
-  /** Optional campaign names forwarded to the deploy call. The harness uses them
-   *  to label the minted ticket / redeemable token; ignored if not yet supported. */
-  ticketName?: string;
+  /** true → released (presale, owner can withdraw); false/undefined → locked (pump.fun). */
+  nightReleased?: boolean;
+  /** Optional name for the issued token; ignored if not yet supported. */
   tokenName?: string;
 }
 export interface DeployResult {
@@ -92,11 +117,12 @@ export interface DeployResult {
 
 export interface WalletsBatchBody {
   count: number;
+  /** Field NAMES are the API contract; they carry the buyer's intended TOKENX range. */
   minTickets: number;
   maxTickets: number;
 }
 export interface WalletsBatchResult {
-  wallets: Array<{ id: string; label: string; tickets: number; night: number }>;
+  wallets: Array<{ id: string; label: string; tokens: number; night: number }>;
 }
 
 export interface CreateWalletBody {
@@ -115,26 +141,40 @@ export interface OffersBuildResult {
   offers: Offer[];
 }
 
-export interface SettleBatch {
+/** POST /api/exchange — the intermediary executes pending NIGHT→TOKENX offers in batches. */
+export interface ExchangeBody {
+  walletIds?: string[];
+}
+export interface ExchangeBatch {
   buyers: number;
   totalToken: number;
   totalNight: number;
   blockHash: string;
 }
-export interface SettleResult {
-  batches: SettleBatch[];
+export interface ExchangeResult {
+  batches: ExchangeBatch[];
 }
 
-export interface RedeemBody {
+/** POST /api/cancel — holders return TOKENX → NIGHT refund in batches. */
+export interface CancelBody {
   walletIds?: string[];
 }
-export interface RedeemBatch {
+export interface CancelBatch {
   buyers: number;
-  totalTicket: number;
+  totalToken: number;
+  totalNight: number;
   blockHash: string;
 }
-export interface RedeemResult {
-  batches: RedeemBatch[];
+export interface CancelResult {
+  batches: CancelBatch[];
+}
+
+/** POST /api/withdraw — owner drains the vault (released mode, sale locked). */
+export interface WithdrawResult {
+  result: {
+    totalNight: number;
+    blockHash: string;
+  };
 }
 
 /** A single SSE progress event from GET /api/events. */
@@ -145,8 +185,8 @@ export interface ProgressEvent {
 }
 
 // ── Block-sizing constants (see docs/SIZING.md) ─────────────────────────────
-// A settlement tx must fit in one block: the measured hard ceiling is 18 buyer
-// in+out pairs alongside the settle contract call; the harness batches 16/tx for
+// An exchange tx must fit in one block: the measured hard ceiling is 18 buyer
+// in+out pairs alongside the exchange contract call; the harness batches 16/tx for
 // headroom (NIGHT change outputs + DUST balancing).
 export const MAX_BUYERS_PER_BLOCK = 18;
 export const BATCH_SIZE = 16;

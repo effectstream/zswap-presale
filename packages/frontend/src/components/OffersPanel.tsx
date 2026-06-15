@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { api } from "../api";
 import { useAction } from "../hooks/useAction";
 import type { HarnessState } from "../types";
-import { ActionStatus, Card, Empty, Mono, shortHash } from "./ui";
+import { ActionStatus, campaignNames, Card, Empty, Mono, shortHash } from "./ui";
 
 export function OffersPanel({
   state,
@@ -14,7 +14,8 @@ export function OffersPanel({
   const wallets = state?.wallets ?? [];
   const buyers = useMemo(() => wallets.filter((w) => w.role === "buyer"), [wallets]);
   const offers = state?.offers ?? [];
-  const pending = offers.filter((o) => o.status === "pending");
+  const pending = offers.filter((o) => o.status === "pending" && o.kind === "exchange");
+  const names = campaignNames(state?.campaign, true);
 
   const walletLabel = useMemo(() => {
     const map = new Map<string, string>();
@@ -42,7 +43,7 @@ export function OffersPanel({
   return (
     <Card
       title="Build Offers"
-      subtitle="Operator gathers funded buyers and builds their unbalanced ZSwap offers (NIGHT in → self-addressed TICKET out). Select buyers, or build for all."
+      subtitle={`Operator gathers funded buyers and builds their NIGHT→${names.token} ZSwap offers (NIGHT in → self-addressed ${names.token} out). Select buyers, or build for all.`}
       accent="operator"
       right={<span className="pill">{pending.length} pending</span>}
     >
@@ -57,9 +58,9 @@ export function OffersPanel({
                 type="button"
                 className={`chip ${selected.has(w.id) ? "chip--on" : ""}`}
                 onClick={() => toggle(w.id)}
-                title={`${w.tickets} intended tickets · ${w.night} NIGHT`}
+                title={`${w.tokens} intended ${names.token} · ${w.night} NIGHT`}
               >
-                {w.label} <span className="chip__meta">{w.tickets}t</span>
+                {w.label} <span className="chip__meta">{w.tokens}t</span>
               </button>
             ))
           )}
@@ -90,7 +91,7 @@ export function OffersPanel({
               <tr>
                 <th>Offer</th>
                 <th>Buyer</th>
-                <th className="num">Tickets</th>
+                <th className="num">{names.token}</th>
                 <th className="num">NIGHT</th>
                 <th>Kind</th>
                 <th>Status</th>
@@ -103,7 +104,7 @@ export function OffersPanel({
                     <Mono title={o.id}>{shortHash(o.id, 8, 4)}</Mono>
                   </td>
                   <td>{walletLabel.get(o.walletId) ?? o.walletId}</td>
-                  <td className="num">{o.tickets.toLocaleString()}</td>
+                  <td className="num">{o.tokens.toLocaleString()}</td>
                   <td className="num">{o.night.toLocaleString()}</td>
                   <td>{o.kind}</td>
                   <td>

@@ -21,19 +21,16 @@ export function ActorChip({ actor, title }: { actor: Actor; title?: string }) {
 }
 
 /**
- * Resolve the human-readable ticket/token names for the campaign, with graceful
- * fallbacks while the harness doesn't yet return them. `singular` picks the
- * "Ticket"/"Token" form over the plural "Tickets"/"Tokens".
+ * Resolve the human-readable token name for the campaign, with a graceful fallback
+ * while the harness doesn't yet return it. `singular` is accepted for call-site
+ * symmetry; the issued token name is the same either way (defaults to "TOKENX").
  */
 export function campaignNames(
   campaign: Campaign | null | undefined,
-  singular = false,
-): { ticket: string; token: string } {
-  const ticketFallback = singular ? "Ticket" : "Tickets";
-  const tokenFallback = singular ? "Token" : "Tokens";
-  const ticket = campaign?.ticketName?.trim() || ticketFallback;
-  const token = campaign?.tokenName?.trim() || tokenFallback;
-  return { ticket, token };
+  _singular = false,
+): { token: string } {
+  const token = campaign?.tokenName?.trim() || "TOKENX";
+  return { token };
 }
 
 /** Live connection status dot + label (shared by the topbar and the chain column). */
@@ -103,25 +100,35 @@ export function Card({
   );
 }
 
-/** A horizontal progress bar with a label. */
+/** A horizontal progress bar with a label and an optional threshold marker. */
 export function ProgressBar({
   value,
   max,
   label,
   tone = "accent",
+  marker,
+  markerLabel,
 }: {
   value: number;
   max: number;
   label?: ReactNode;
   tone?: "accent" | "good";
+  /** Optional value at which to draw a vertical threshold line (e.g. the 90% mark). */
+  marker?: number;
+  markerLabel?: string;
 }) {
   const safeMax = max > 0 ? max : 0;
   const pct = safeMax > 0 ? Math.min(100, Math.round((value / safeMax) * 100)) : 0;
+  const markerPct =
+    marker !== undefined && safeMax > 0 ? Math.min(100, Math.max(0, (marker / safeMax) * 100)) : null;
   return (
     <div className="progress">
       {label ? <div className="progress__label">{label}</div> : null}
       <div className="progress__track" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
         <div className={`progress__fill progress__fill--${tone}`} style={{ width: `${pct}%` }} />
+        {markerPct !== null ? (
+          <span className="progress__marker" style={{ left: `${markerPct}%` }} title={markerLabel} aria-hidden />
+        ) : null}
       </div>
       <div className="progress__pct">{pct}%</div>
     </div>
@@ -130,13 +137,11 @@ export function ProgressBar({
 
 const STATUS_LABEL: Record<CampaignStatus, string> = {
   0: "Open",
-  1: "Complete",
-  2: "Failed",
+  1: "Locked",
 };
 const STATUS_TONE: Record<CampaignStatus, string> = {
   0: "badge--open",
   1: "badge--complete",
-  2: "badge--failed",
 };
 
 export function StatusBadge({ status }: { status: CampaignStatus }) {
