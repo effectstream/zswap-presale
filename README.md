@@ -1,172 +1,146 @@
-# midnight-preorder
+# ZSwap Presale
 
-An Effectstream template implementing **atomic "mint + ZSwap + deposit" preorder
-settlement** on Midnight: a campaign sells `N` shielded tickets at a fixed price;
-buyers pay in NIGHT; an **owner holding no NIGHT** (only DUST for fees) settles
-batches of buyers in **single atomic transactions**, banking the NIGHT into the
-contract. Settlement runs in batches across several blocks until `N` is reached.
+An Effectstream template implementing a **ZSwap presale / bonding sale** on Midnight: a
+contract issues `N` shielded **TOKENX** at a fixed price `P` (NIGHT per TOKENX). Buyers build
+unbalanced ZSwap offers (NIGHT in → self-addressed TOKENX out). A server-side **intermediary**
+accumulates them and, once ~90% is backed, executes them in batches — one `exchange` contract
+call merged with the buyer legs in a single block. After 90% sold anyone may self-serve; until
+the sale **locks** (at `N·P` NIGHT) any holder may **cancel** (return TOKENX → get NIGHT back).
+The banked NIGHT is either **frozen** in the contract (pump.fun) or **withdrawable** by the
+owner (presale) — fixed at deploy.
 
-> **The core claim — proven before this template was built.** "The owner needs no
-> NIGHT; the buyers' NIGHT and the contract's receipt net within one transaction."
-> This is falsified/confirmed at the ledger level in
-> [`atomic-settlement-TEST-PLAN.md`](../../../midnight-ref-ai/atomic-settlement-TEST-PLAN.md)
-> and the passing test in
-> [`atomic-settlement-PROOF/`](../../../midnight-ref-ai/atomic-settlement-PROOF/)
-> (H1: deltas net in segment 0; H2: owner supplies only DUST; H3: it only nets when
-> both sides share a segment). The on-chain half is the real compiled `settle`
-> circuit in this template (`kernel.mintShielded` + `receiveShielded` + price
-> assert), which compiles to real proving/verifier keys.
+> The package/dir is still named `midnight-preorder` / `@midnight-preorder/*` (this is the
+> presale branch of that template; names kept to limit churn).
 
-## How it works
+## Lifecycle
 
 ```
- buyer (NIGHT only)                 owner / operator (DUST only)          contract
- ┌────────────────┐  unbalanced     ┌──────────────────────────┐       ┌──────────────┐
- │ build offer:    │  proven offer   │ settle(totalToken,        │  one  │ mint X TOKEN │
- │  +NIGHT input   │ ───────────────▶│   totalNight) call        │  tx   │ recv V NIGHT │
- │  −TICKET out    │                 │ merge(offer₁…offerₙ)       │ ─────▶│ assert price │
- │  (self-addr)    │                 │ assert imbalances(0)==0    │       │ vault += V   │
- └────────────────┘                 │ balanceTx (master DUST)    │       └──────────────┘
-                                     │ submitTx                   │
-                                     └──────────────────────────┘
+ buyer (NIGHT)        intermediary BATCHER (harness)         balancing BATCHER          contract
+ ┌────────────┐  offer ┌───────────────────────────┐  unbal. ┌──────────────────┐  one  ┌─────────────┐
+ │ +M·P NIGHT │ ──────▶│ exchange(totalToken,       │  proven │ + DUST fees       │  tx   │ mint TOKENX │
+ │ −M TOKENX  │        │   totalNight) + merge legs │  tx     │ (own wallet)      │ ─────▶│ recv NIGHT  │
+ │ (self-addr)│        │ prove (intermediary secret)│ ───────▶│ submit            │       │ vault += V  │
+ └────────────┘        └───────────────────────────┘         └──────────────────┘       └─────────────┘
+     cancel: −TOKENX / +NIGHT  (contract sendShielded refunds from the vault, before lock)
+     withdraw: owner drains the vault  (released mode, after lock)
 ```
 
-Two token balances close in **segment 0** of the one merged transaction:
+- **exchange** — `assert price·totalToken == totalNight`; flat-mint TOKENX (consumed by the
+  buyers' self-addressed outputs); receive NIGHT into the vault. **Intermediary-gated until
+  90% sold; open afterwards.** Both token deltas net in segment 0 of the one merged tx.
+- **cancel** — receive the returned TOKENX; `sendShielded` the NIGHT refund from the vault to
+  the caller's coin public key. Allowed while the sale is open.
+- **withdraw** — `sendShielded` the whole vault to the owner. Only when `nightMode = released`
+  and the sale has locked. (In `locked`/pump.fun mode the NIGHT can never leave.)
 
-| Token | `+` | `−` | closes when |
-|---|---|---|---|
-| **TICKET** = `tokenType(domainSep, contract)` | contract flat-mints `X` | buyers' self-addressed outputs `−Σtokenᵢ` | `X = Σtokenᵢ` |
-| **NIGHT** | buyers' inputs `+Σnightᵢ` | contract vault receipt `−V` | `V = Σnightᵢ` |
+### Authentication — proof-of-knowledge, *not* `ownPublicKey()`
 
-The ledger forces `Σtokenᵢ = X` and `Σnightᵢ = V` (else the tx is unbalanced); the
-contract asserts `V = price·X`. So every buyer provably gets exactly what they paid
-for, the contract banks the NIGHT, and the owner funds nothing but DUST — or the
-whole batch fails atomically. Circuit size is independent of the buyer count.
+`ownPublicKey()` returns an **unconstrained witness** — a prover can inject any key without
+knowing a secret, so it can't gate access. Instead the contract stores only a **commitment**
+`persistentHash([authSalt, secret])` (computed in the constructor from a witness secret, so the
+secret never touches the chain). `exchange` (pre-90%) and `withdraw` recompute the hash from the
+caller-supplied secret and assert it matches — which *binds* the proof. Cancel/withdraw
+recipients are explicit args (same reason). Mirrors `zk-cardano`'s `ballot.compact`.
+
+### Two batchers
+
+- **Intermediary** = the harness: builds + proves the merged `exchange`/`cancel`/`withdraw` tx
+  (it *batches* the buyer offers). The operator supplies **no NIGHT**.
+- **Balancing adapter** = a separate `MidnightBalancingAdapter` batcher (port **3334**) with its
+  own genesis-funded DUST wallet: it receives the proven, unbalanced tx, adds **DUST fees**, and
+  submits. The intermediary forwards via `POST /send-input` (`{tx, txStage:"unbound"}`).
 
 ## Architecture
 
 | Package | Role |
 |---|---|
-| `packages/contracts-midnight/contract-preorder` | The `PreorderSettlement` Compact contract — `settle` (mint tickets + bank NIGHT) and `redeem` (ticket→token) circuits, campaign state, NIGHT vault. Compiles to `src/managed/` with real proving keys. |
-| `packages/contracts-midnight` | Midnight node/indexer/proof-server launch scripts + `deploy.ts` (price / target / ticket+token domains). |
-| `packages/harness` | **The test-harness backend (the working engine + HTTP API on :3340).** Manages wallets, funds buyers from the master, builds + proves buyer offers, runs **batched** settlement + redemption via the proven guaranteed-segment construction, serves `GET /api/state`. `gate.ts` is the standalone 1-buyer proof it generalizes. |
-| `packages/frontend` | The **ops dashboard** (Vite/React, :10599) — **actor-perspective tabs** (Deploy ▸ operator, Wallets ▸ buyer, Settlement ▸ operator, Redeem ▸ buyer) on the left, a **constant read-only chain-state column** on the right; actors are color-coded. Thin client over the harness API. |
-| `packages/node` + `packages/database` | Sync node + DB — indexes campaign state each block (`PrimitiveTypeMidnightGeneric`); GET-only `/api/campaign`. (Indexer half; the harness reads chain state directly.) |
-| `packages/batcher` | Reference owner-orchestrator modules + the block-sizing tools (`measure`, `measure-settle`). Superseded for the live flow by `packages/harness`. |
+| `packages/contracts-midnight/contract-preorder` | The `ZSwapPresale` Compact contract — `exchange` / `cancel` / `withdraw` circuits, secret-commitment auth, NIGHT vault, lock + nightMode. Compiles to `src/managed/` with real proving keys. |
+| `packages/contracts-midnight` | Midnight node/indexer/proof-server launch + `deploy.ts` (price / target / threshold / nightMode / token name; generates the role secrets). |
+| `packages/harness` | **The intermediary + buyer simulator (HTTP API on :3340).** Manages wallets, funds buyers, builds + proves NIGHT→TOKENX offers, runs batched `exchange` / `cancel` / `withdraw` via the guaranteed-only construction, then **forwards the proven tx to the balancing batcher**. `gate.ts` is the standalone 1-buyer proof it generalizes. |
+| `packages/batcher` | The **balancing-adapter batcher** (`batcher.dev.ts` → `MidnightBalancingAdapter`, :3334) that pays DUST + submits, plus block-sizing tools. |
+| `packages/frontend` | The **ops dashboard** (Vite/React, :10599) — actor tabs Deploy ▸ Wallets ▸ **Exchange** (the "Start 90% flow" button) ▸ Cancel ▸ Withdraw, with a read-only chain-state column. Thin client over the harness API. |
+| `packages/node` + `packages/database` | Sync node + DB — indexes presale state each block; GET `/api/campaign` + exchange history. |
 | `packages/tests` | Phase A (infra up) + Phase B (campaign indexed). |
 
 ## Prerequisites
 
 - `bun` ≥ 1.3, `compact` CLI with the `0.30.0` toolchain (`compact update 0.30.0`).
 - Midnight ZK params cached locally (the proof server uses `~/.cache/midnight/zk-params`).
-- No Docker required — `launchMidnight` runs the node/indexer/proof-server as native
-  `npm-midnight-*` binaries.
+- No Docker — `launchMidnight` runs the node/indexer/proof-server as native `npm-midnight-*` binaries.
 
 ## Run
 
 ```bash
 bun install
-bun run dev   # full stack: pglite + midnight node/indexer/proof-server + deploy
-              # + sync node + harness API (:3340) + dashboard (:10599)
+bun run dev   # pglite + midnight node/indexer/proof + deploy + sync node
+              # + intermediary harness (:3340) + balancing batcher (:3334) + dashboard (:10599)
 ```
 
-`bun run dev` brings up the full local Midnight stack (node **9944**, indexer **8088**,
-proof server **6300**), compiles + **deploys** the contract, starts the sync node, the
-**test-harness API on :3340**, and the **dashboard on :10599**. Then **open
-http://localhost:10599** and drive the whole lifecycle from the page. (`build:midnight` +
-`build:pgtypes` run inside `bun run dev`; run them standalone only for CI.)
+`bun run dev` brings up the full local Midnight stack (node **9944**, indexer **8088**, proof
+**6300**), compiles + **deploys** the presale contract, and starts the sync node, the **harness
+intermediary (:3340)**, the **balancing batcher (:3334)**, and the **dashboard (:10599)**. Then
+open **http://localhost:10599**.
 
-> ⚠️ **One local Midnight stack at a time.** Those ports are shared — stop any other
-> running Midnight stack (e.g. another template's `bun run dev`) first, or the boot
-> will fail with a port conflict.
+> ⚠️ **One local Midnight stack at a time** — the ports are shared; stop any other running stack first.
 
-Configure the campaign at deploy time:
+Configure the sale at deploy time (or from the Deploy tab):
 
 ```bash
-PREORDER_PRICE=10 PREORDER_TARGET=100 bun run dev
+PRESALE_PRICE=10 PRESALE_TARGET=100 PRESALE_NIGHT_MODE=released PRESALE_TOKEN_NAME=Batata bun run dev
 ```
 
-## Using the dashboard (the full lifecycle)
+## Using the dashboard
 
-Open **http://localhost:10599** after `bun run dev`. The page is split into **actor tabs**
-(left, where every write happens) and a **constant read-only chain-state column** (right —
-campaign progress, settlement/redemption timelines, the funder pool, per-wallet balances,
-SSE event log). Each tab is one actor's view, so it can later become a standalone per-actor
-page. All wallets are harness-managed test wallets — no browser wallet needed:
+Open **http://localhost:10599**. Left = actor tabs (all writes); right = read-only chain state
+(tokensSold/N with the 90% marker, NIGHT banked, status open/locked, nightMode, funder pool,
+buyer balances, SSE event log). All wallets are harness-managed — no browser wallet needed:
 
-1. **Deploy** ▸ *operator* — set price + target and **name** the ticket / token (e.g.
-   *Batata* / *Ticket-Batata*); the names are baked **on-chain** (`Opaque<"string">`) so the
-   contract self-describes. Deploy the campaign contract.
-2. **Wallets** ▸ *buyer* — create buyers individually or **batch** (e.g. *40 wallets,
-   10–100 tickets each*); each is funded with `price × tickets` NIGHT. Funding is parallelized
-   across a **dust-capable funder pool** (a genesis master + 4 secondary funders that register
-   their own NIGHT for DUST so they can pay fees), so large batches fund quickly. Funders are
-   shown distinctly with a DUST indicator.
-3. **Settlement** ▸ *operator* — build each buyer's unbalanced ZSwap offer (NIGHT in +
-   self-addressed ticket out), then merge them with one `settle` call and submit. Large batches
-   are **chunked to ≤16 buyers/block**, so 40 buyers settle in ~3 blocks. Buyers receive tickets;
-   the contract banks the NIGHT; the operator pays only DUST.
-4. **Redeem** ▸ *buyer* — once the campaign is `COMPLETE`, swap tickets → tokens 1:1 (`redeem`,
-   the same atomic construction).
+1. **Deploy** ▸ *operator* — price, target `N`, **nightMode** (locked = pump.fun / released =
+   presale), token name.
+2. **Wallets** ▸ *buyer* — create/batch buyers (each funded `price × tokens` NIGHT from the
+   dust-capable funder pool); build their NIGHT→TOKENX offers.
+3. **Exchange** ▸ *operator* — **"Start 90% flow"**: the intermediary executes pending offers in
+   ≤16-buyer batches (the balancing batcher pays DUST + submits). Past 90% sold, buyers may
+   self-serve.
+4. **Cancel** ▸ *buyer* — return TOKENX → get NIGHT refunded from the vault (while the sale is open).
+5. **Withdraw** ▸ *owner* — drain the vault (released mode, after lock; disabled in pump.fun mode).
 
-Scriptable directly too: `POST /api/deploy` (`{price?, target?, ticketName?, tokenName?}`),
-`/api/wallets/batch`, `/api/offers/build`, `/api/settle`, `/api/redeem`, `GET /api/state`
-(port 3340).
+Scriptable: `POST /api/deploy {price?, target?, nightReleased?, tokenName?}`, `/api/wallets/batch`,
+`/api/offers/build`, `/api/exchange`, `/api/cancel`, `/api/withdraw`, `GET /api/state` (:3340).
 
-### How the atomic settlement is built (the load-bearing detail)
+### The load-bearing construction
 
-The owner's `settle` call and the buyers' offers must net in **one segment**. The documented
-midnight-js path (`contract.callTx.settle` / `createUnprovenCallTx`) puts the call's mint in
-a *random fallible segment* while its receipt sits in segment 0 — they don't reconcile and
-the node rejects it (`EffectsCheckFailure`), exactly the **H3 split the ledger proof predicted**.
-The harness fixes this by re-assembling the call **guaranteed-only** (low-level
-`ContractCallPrototype` + `Transaction.fromParts`, transcript forced into segment 0),
-co-located with the buyer legs — the JS mirror of the Rust proof. `packages/harness/gate.ts`
-(heavily commented) is the standalone 1-buyer proof; `packages/harness/src/` generalizes it.
+The `exchange` call and the buyer offers must net in **one segment**. The documented midnight-js
+path puts the call's mint in a *random fallible segment* while its receipt sits in segment 0 — the
+node rejects it (`EffectsCheckFailure`). The harness re-assembles the call **guaranteed-only**
+(low-level `ContractCallPrototype` + `Transaction.fromParts`, transcript forced into segment 0),
+co-located with the buyer legs. `packages/harness/gate.ts` is the standalone 1-buyer proof.
 
-## Batch sizing — how many buyers per block, how many blocks for N
+## Batch sizing
 
-A settlement tx fits only a few dozen ZSwap proofs, so `N` tickets settle across
-several batches/blocks. **Measured** (`bun run --filter @midnight-preorder/batcher measure`):
-the binding limit is `block_usage` (200,000/block) → **38 ZSwap proofs/block ≈ 18 buyer
-in+out pairs per settlement**. See [`docs/SIZING.md`](docs/SIZING.md) for the method
-(real cost model, offline-faithful), the recommended `BATCH_SIZE = 16`, and
-`X = ceil(buyers / BATCH_SIZE)`.
+An `exchange` tx fits only a few dozen ZSwap proofs, so `N` settles across batches/blocks.
+**Measured** binding limit: `block_usage` (200,000/block) → ~**18 buyer in+out pairs per block**;
+the harness chunks to `BATCH_SIZE = 16`. See [`docs/SIZING.md`](docs/SIZING.md).
 
-## API (GET-only)
+## Status — verified live (`bun run dev`)
 
-| Endpoint | Returns |
-|---|---|
-| `GET /api/campaign` | Current campaign (price, target, tickets minted, NIGHT received, status). |
-| `GET /api/campaigns` | All indexed campaigns. |
-| `GET /api/settlements` | Batch-settlement history (the "X blocks" progress). |
-| `GET /api/midnight/config` | Contract address + indexer/proof-server URIs for a browser buyer flow. |
-| `GET /api/events` | SSE stream of settlement / campaign-complete events. |
-
-## Status
-
-- ✅ **Proven (ledger)** — falsification test (H1/H2/H3) passes (`atomic-settlement-PROOF/`).
-- ✅ **Compiled** — `settle` + `redeem` circuits + the campaign's on-chain `ticketName`/`tokenName`
-  (`Opaque<"string">`) compile on Compact 0.30.0 with real proving keys.
-- ✅ **Live end-to-end** — against `bun run dev`: a **named** campaign deploys (`Ticket-Batata` /
-  `Batata`, decoded straight off the ledger) → buyers funded via the parallel funder pool → offers
-  → **settlement applies on-chain in one block** (`ticketsMinted 0→40`, NIGHT banked `0→400`, vault
-  `400`, status `complete`) → **redemption applies** (40 tickets → 40 tokens). Driven via the
-  dashboard / harness API.
-- ✅ **Named + self-describing** — the ticket/token names live on the contract ledger and surface
-  through both the harness `/api/state` and the sync-node `/api/campaign`.
-- ✅ **Parallel funder pool** — a genesis master + 4 secondary funders each register their own
-  unshielded NIGHT for DUST generation, so all five can pay fees and fund buyers concurrently
-  (verified: `hasDust=true` for master + `f1`–`f4`).
-- ✅ **Builds + boots** — `bun install`, `build:midnight`, `build:pgtypes`, the frontend
-  `vite build` + `tsc --noEmit`, `bun run test` (Phase A/B), and the full `bun run dev` (all
-  processes up) green.
-- ✅ **Sized** — measured ceiling **18 buyer pairs / block** (`docs/SIZING.md`); batches chunk to 16.
+- ✅ **Compiled** — `exchange` / `cancel` / `withdraw` + the secret-commitment auth compile on Compact 0.30.0.
+- ✅ **Gate (proof-of-knowledge)** — the correct intermediary secret is accepted; a wrong secret is
+  **rejected** (`"intermediary only before 90%"`). No `ownPublicKey`.
+- ✅ **Vault send** — `cancel` refunds NIGHT from the vault into the buyer's wallet; `withdraw` drains
+  it to the owner after lock.
+- ✅ **Two-batcher** — `exchange` + `cancel` route through the balancing batcher, which pays DUST
+  from its own wallet and submits (the operator supplies no NIGHT).
+- ✅ **End-to-end (headless)** — the full UI lifecycle (deploy → fund → Start-90%-flow → lock →
+  withdraw) and **both night modes** pass via Playwright (`packages/frontend/e2e/app.spec.ts`).
+- ✅ **Builds** — `build:midnight`, `build:pgtypes`, the frontend `tsc --noEmit` + `vite build` green.
 
 ## Next steps
 
-- **`refund` circuit** — return NIGHT to buyers on a failed/expired campaign (build brief §10).
-- **Surface redemption/token state in the sync-node DB** — the node indexes the core campaign
-  fields; `ticketsRedeemed`/token balances are read live by the harness but not yet written to
-  the `campaign` table.
-- **Mainnet** — add `*.mainnet.ts` configs with env-sourced secrets.
+- **DA-layer ingestion + STM auto-trigger** — today the operator starts the flow with the
+  "Start 90% flow" button. The ideal: buyers post ZSwaps to a DA layer; the sync-node STM detects
+  the 90% crossing and auto-triggers the intermediary batcher (documented hooks in
+  `packages/node/state-machine.ts`).
+- **Self-serve buy UI** — a browser path for post-90% buyers to build their own exchange.
+- **`refund` on expiry**, and **mainnet** `*.mainnet.ts` configs with env-sourced secrets.
+```
