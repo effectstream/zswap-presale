@@ -45,3 +45,16 @@ WHERE contract_address = :contract_address!
 ORDER BY exchange_count DESC
 LIMIT :limit!
 OFFSET :offset!;
+
+/* @name InsertTrackedContract */
+INSERT INTO tracked_contracts (contract_address, label)
+VALUES (:contract_address!, :label!)
+ON CONFLICT (contract_address) DO UPDATE SET label = EXCLUDED.label
+RETURNING contract_address;
+
+/* @name GetTrackedContracts */
+SELECT * FROM tracked_contracts ORDER BY added_at ASC;
+
+/* @name DeleteTrackedContract */
+DELETE FROM tracked_contracts WHERE contract_address = :contract_address!
+RETURNING contract_address;

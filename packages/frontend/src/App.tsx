@@ -3,6 +3,7 @@ import { useHarnessState } from "./hooks/useHarnessState";
 import { useBuyer } from "./hooks/useBuyer";
 import { BuyPanel } from "./components/BuyPanel";
 import { DeployPresale } from "./components/DeployPresale";
+import { ExplorePresales } from "./components/ExplorePresales";
 import { HoldingsPanel } from "./components/HoldingsPanel";
 import { HowItWorks } from "./components/HowItWorks";
 import { LogDrawer } from "./components/LogDrawer";
@@ -10,9 +11,10 @@ import { PresaleCard } from "./components/PresaleCard";
 import { Mark, Icon } from "./components/icons";
 import { ConnIndicator, tokenMeta } from "./components/primitives";
 
-type Section = "presale" | "mine" | "how";
+type Section = "presale" | "explore" | "mine" | "how";
 const SECTIONS: ReadonlyArray<readonly [Section, string]> = [
   ["presale", "Presale"],
+  ["explore", "Explore"],
   ["mine", "My Presales"],
   ["how", "How it works"],
 ];
@@ -39,9 +41,11 @@ export function App() {
           t: hasCampaign ? `Prepurchase ${meta.name}` : "ZSwap Presale",
           s: hasCampaign ? `Commit NIGHT for shielded ${meta.ticker} — settles automatically at 90%.` : "No sale yet — deploy one from My Presales ▸ Deploy a presale.",
         }
-      : section === "mine"
-        ? { t: "My Presales", s: "Your holdings and refunds — or deploy a new presale." }
-        : { t: "How it works", s: "The shielded presale lifecycle, end to end." };
+      : section === "explore"
+        ? { t: "Explore presales", s: "Every presale this node tracks — or paste a contract address to track a new one." }
+        : section === "mine"
+          ? { t: "My Presales", s: "Your holdings and refunds — or deploy a new presale." }
+          : { t: "How it works", s: "The shielded presale lifecycle, end to end." };
 
   return (
     <div className="app">
@@ -115,6 +119,8 @@ export function App() {
                   <BuyPanel state={state} refresh={refresh} buyer={buyer} />
                 </div>
               </div>
+            ) : section === "explore" ? (
+              <ExplorePresales globalState={state} refreshGlobal={refresh} />
             ) : section === "mine" ? (
               <div className="col-narrow">
                 <HoldingsPanel state={state} refresh={refresh} buyer={buyer} />

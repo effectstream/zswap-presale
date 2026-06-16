@@ -5,12 +5,17 @@
 
 import { api, subscribeEvents } from "../api";
 import type { PresaleClient } from "./PresaleClient";
+import { listCampaigns, trackContract } from "./syncApi";
 
 export const harnessClient: PresaleClient = {
   mode: "harness",
 
   getState: (signal) => api.getState(signal),
   subscribeEvents: (onEvent, onError) => subscribeEvents(onEvent, onError),
+
+  // The multi-presale registry lives in the sync-node (/sync), reachable in both modes.
+  listCampaigns: (signal) => listCampaigns(signal),
+  trackContract: (address) => trackContract(address),
 
   buildOffers: (body) => api.buildOffers(body),
   exchange: (walletIds) => api.exchange(walletIds),

@@ -40,9 +40,11 @@ export interface ConnectedWallet {
   walletResult: unknown;
 }
 
-/** Public Midnight endpoints, read from the sync-node (proxied at /sync). */
-export async function fetchMidnightConfig(): Promise<MidnightConfig> {
-  const res = await fetch("/sync/api/midnight/config", { headers: { Accept: "application/json" } });
+/** Public Midnight endpoints, read from the sync-node (proxied at /sync). Pass a
+    contract address to target a specific tracked presale (defaults to the boot one). */
+export async function fetchMidnightConfig(contractAddress?: string): Promise<MidnightConfig> {
+  const q = contractAddress ? `?contract=${encodeURIComponent(contractAddress)}` : "";
+  const res = await fetch(`/sync/api/midnight/config${q}`, { headers: { Accept: "application/json" } });
   if (!res.ok) throw new Error(`midnight config: ${res.status} ${res.statusText}`);
   const c = (await res.json()) as Record<string, string>;
   return {

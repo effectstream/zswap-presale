@@ -9,7 +9,8 @@ export type AppEvent =
       nightReceived: string;
       status: string;
     }
-  | { type: "sale_locked"; contractAddress: string };
+  | { type: "sale_locked"; contractAddress: string }
+  | { type: "contract_tracked"; contractAddress: string };
 
 export const eventBus = new EventEmitter();
 eventBus.setMaxListeners(50);

@@ -11,6 +11,7 @@
 import { api, subscribeEvents as harnessSubscribe } from "../api";
 import type { Campaign, CampaignStatus, HarnessState, NightMode, Wallet } from "../types";
 import type { PresaleClient } from "./PresaleClient";
+import { listCampaigns, trackContract } from "./syncApi";
 
 const SYNC_BASE = "/sync";
 
@@ -62,7 +63,7 @@ async function getJson<T>(path: string, signal?: AbortSignal): Promise<T | null>
 /** The real client-side NIGHT→TOKENX exchange: a fresh wallet (funded by the operator
     for the dev stack) builds + proves + submits the segment-0 construction via the
     balancer. Gate-free / post-90% (pre-90% needs the operator intermediary). */
-async function clientExchange(totalToken: bigint): Promise<{
+async function clientExchange(totalToken: bigint, contractAddress?: string): Promise<{
   txHash: string;
   totalToken: string;
   totalNight: string;
@@ -72,7 +73,9 @@ async function clientExchange(totalToken: bigint): Promise<{
   const { fetchMidnightConfig, connectLocalWallet } = await import("./wallet");
   const { readContractLedger } = await import("./providers");
   const { buildProveSubmitExchange, waitForExactNightCoin } = await import("./exchange-build");
-  const cfg = await fetchMidnightConfig();
+  // Target the selected contract (defaults to the boot contract when omitted) so a
+  // buyer can purchase any tracked presale, not just the node's boot one.
+  const cfg = await fetchMidnightConfig(contractAddress);
   const ledger = await readContractLedger(cfg);
   const price = BigInt(ledger?.price ?? "0");
   const totalNight = price * totalToken;
@@ -138,6 +141,10 @@ export const chainClient: PresaleClient = {
   // Start-90%-flow / withdraw logs) in the drawer.
   subscribeEvents: (onEvent, onError) => harnessSubscribe(onEvent, onError),
 
+  // Multi-presale registry — same sync-node endpoints regardless of mode.
+  listCampaigns: (signal) => listCampaigns(signal),
+  trackContract: (address) => trackContract(address),
+
   /** Bring up a real local Midnight wallet (facade mode) on the configured network.
       Lazy-imports the heavy SDK so it never touches the harness/demo bundle. */
   async connectWallet(opts?: { seed?: string }): Promise<unknown> {
@@ -168,9 +175,10 @@ export const chainClient: PresaleClient = {
     };
   },
 
-  /** Buyer purchase (chain mode): build + prove + submit a client-side exchange. */
-  async buy(qty: number): Promise<unknown> {
-    return clientExchange(BigInt(qty));
+  /** Buyer purchase (chain mode): build + prove + submit a client-side exchange against
+      the given contract (defaults to the boot contract). */
+  async buy(qty: number, contractAddress?: string): Promise<unknown> {
+    return clientExchange(BigInt(qty), contractAddress);
   },
 
   /** Signal/diagnostic alias of buy (used by headless probes). */

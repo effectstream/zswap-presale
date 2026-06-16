@@ -49,7 +49,7 @@ export interface UseBuyer {
   done: string | null;
 }
 
-export function useBuyer(state: HarnessState | null, refresh: () => void): UseBuyer {
+export function useBuyer(state: HarnessState | null, refresh: () => void, targetContract?: string): UseBuyer {
   const client = usePresaleClient();
   const [ids, setIds] = useState<string[]>(load);
   const [busy, setBusy] = useState(false);
@@ -87,7 +87,7 @@ export function useBuyer(state: HarnessState | null, refresh: () => void): UseBu
         // Chain mode: the connected wallet builds + proves + submits its own exchange.
         if (client.mode === "chain") {
           if (!client.buy) throw new Error("this client cannot buy");
-          const r = (await client.buy(qty)) as { txHash?: string; walletId?: string } | undefined;
+          const r = (await client.buy(qty, targetContract)) as { txHash?: string; walletId?: string } | undefined;
           // Remember the wallet so its on-chain holdings show (same machinery as harness mode).
           if (r?.walletId) setIds((prev) => (prev.includes(r.walletId as string) ? prev : [...prev, r.walletId as string]));
           setDone(`Bought ${qty.toLocaleString()} ${ticker}${r?.txHash ? ` — tx ${r.txHash.slice(0, 10)}…` : ""}`);
@@ -117,7 +117,7 @@ export function useBuyer(state: HarnessState | null, refresh: () => void): UseBu
         setBusy(false);
       }
     },
-    [state, refresh, client],
+    [state, refresh, client, targetContract],
   );
 
   const cancelHolding = useCallback(

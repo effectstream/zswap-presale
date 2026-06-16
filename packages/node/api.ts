@@ -4,11 +4,15 @@ import {
   getCampaign,
   getCampaigns,
   getExchanges,
+  upsertCampaign,
+  insertTrackedContract,
 } from "@midnight-preorder/database";
 
 import { midnightContract } from "./env.ts";
 import { midnightNetworkConfig } from "@effectstream/midnight-contracts/midnight-env";
-import { eventBus } from "./event-bus.ts";
+import { eventBus, emitAppEvent } from "./event-bus.ts";
+import { readCampaignFor, campaignUpsertParams } from "./contract-reader.ts";
+import { startTrackedContractsPoller } from "./poller.ts";
 
 // All routes are GET-only — every write to the DB happens in the state machine
 // (deterministic replay). The owner/operator service (packages/batcher) is what
@@ -22,13 +26,30 @@ export const apiRouter: StartConfigApiRouter = async function (
     return await getCampaigns.run(undefined, dbConn);
   });
 
-  // GET /api/campaign — the campaign for the deployed contract (current progress).
-  server.get("/api/campaign", async () => {
-    if (!midnightContract) throw new Error("Midnight contract metadata is not available");
-    const rows = await getCampaign.run(
-      { contract_address: midnightContract.contractAddress },
-      dbConn,
-    );
+  // GET /api/campaign[?contract=<addr>] — one campaign (defaults to the boot contract).
+  server.get("/api/campaign", async (request: any) => {
+    const addr = (request?.query ?? {}).contract ?? midnightContract?.contractAddress;
+    if (!addr) throw new Error("No contract address (deploy or track a presale first)");
+    const rows = await getCampaign.run({ contract_address: addr }, dbConn);
+    return rows[0] ?? null;
+  });
+
+  // POST /api/contracts {address} — register a contract to track. Validates by
+  // decoding its on-chain ledger via the indexer (readCampaignFor → null = invalid),
+  // then persists it + upserts its campaign immediately; the poller keeps it fresh.
+  // (Mirrors zswap-da's /api/zswap/submit validate→store→display shape.)
+  server.post("/api/contracts", async (request: any, reply: any) => {
+    const body = request?.body ?? {};
+    const address = String(body.address ?? body.contractAddress ?? "").trim();
+    if (!address) return reply.code(400).send({ error: "address required" });
+    const c = await readCampaignFor(address);
+    if (!c) {
+      return reply.code(400).send({ error: "INVALID_CONTRACT", reason: "not a deployed ZSwapPresale contract" });
+    }
+    await insertTrackedContract.run({ contract_address: address, label: String(body.label ?? "") }, dbConn);
+    await upsertCampaign.run(campaignUpsertParams(address, c), dbConn);
+    emitAppEvent({ type: "contract_tracked", contractAddress: address });
+    const rows = await getCampaign.run({ contract_address: address }, dbConn);
     return rows[0] ?? null;
   });
 
@@ -49,17 +70,22 @@ export const apiRouter: StartConfigApiRouter = async function (
     );
   });
 
-  // GET /api/midnight/config — public Midnight endpoints the browser buyer flow needs.
-  server.get("/api/midnight/config", async () => {
-    if (!midnightContract) throw new Error("Midnight contract metadata is not available");
+  // GET /api/midnight/config[?contract=<addr>] — public Midnight endpoints the browser
+  // buyer flow needs, targetable at a specific tracked contract (defaults to boot).
+  server.get("/api/midnight/config", async (request: any) => {
+    const addr = (request?.query ?? {}).contract ?? midnightContract?.contractAddress;
+    if (!addr) throw new Error("No contract address (deploy or track a presale first)");
     return {
-      contractAddress: midnightContract.contractAddress,
+      contractAddress: addr,
       indexerUri: midnightNetworkConfig.indexer,
       indexerWsUri: midnightNetworkConfig.indexerWS,
       proofServerUri: midnightNetworkConfig.proofServer,
       networkId: midnightNetworkConfig.id,
     };
   });
+
+  // Refresh user-tracked contracts on an interval (the boot contract uses the STM).
+  startTrackedContractsPoller(dbConn);
 
   // GET /api/events — SSE stream of settlement/campaign lifecycle events.
   server.get("/api/events", async (request: any, reply: any) => {

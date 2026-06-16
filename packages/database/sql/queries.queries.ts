@@ -221,3 +221,89 @@ const getExchangesIR: any = {"usedParamSet":{"contract_address":true,"limit":tru
 export const getExchanges = new PreparedQuery<IGetExchangesParams,IGetExchangesResult>(getExchangesIR);
 
 
+/** 'InsertTrackedContract' parameters type */
+export interface IInsertTrackedContractParams {
+  contract_address: string;
+  label: string;
+}
+
+/** 'InsertTrackedContract' return type */
+export interface IInsertTrackedContractResult {
+  contract_address: string;
+}
+
+/** 'InsertTrackedContract' query type */
+export interface IInsertTrackedContractQuery {
+  params: IInsertTrackedContractParams;
+  result: IInsertTrackedContractResult;
+}
+
+const insertTrackedContractIR: any = {"usedParamSet":{"contract_address":true,"label":true},"params":[{"name":"contract_address","required":true,"transform":{"type":"scalar"},"locs":[{"a":64,"b":81}]},{"name":"label","required":true,"transform":{"type":"scalar"},"locs":[{"a":84,"b":90}]}],"statement":"INSERT INTO tracked_contracts (contract_address, label)\nVALUES (:contract_address!, :label!)\nON CONFLICT (contract_address) DO UPDATE SET label = EXCLUDED.label\nRETURNING contract_address"};
+
+/**
+ * Query generated from SQL:
+ * ```
+ * INSERT INTO tracked_contracts (contract_address, label)
+ * VALUES (:contract_address!, :label!)
+ * ON CONFLICT (contract_address) DO UPDATE SET label = EXCLUDED.label
+ * RETURNING contract_address
+ * ```
+ */
+export const insertTrackedContract = new PreparedQuery<IInsertTrackedContractParams,IInsertTrackedContractResult>(insertTrackedContractIR);
+
+
+/** 'GetTrackedContracts' parameters type */
+export type IGetTrackedContractsParams = void;
+
+/** 'GetTrackedContracts' return type */
+export interface IGetTrackedContractsResult {
+  added_at: Date | null;
+  contract_address: string;
+  label: string;
+}
+
+/** 'GetTrackedContracts' query type */
+export interface IGetTrackedContractsQuery {
+  params: IGetTrackedContractsParams;
+  result: IGetTrackedContractsResult;
+}
+
+const getTrackedContractsIR: any = {"usedParamSet":{},"params":[],"statement":"SELECT * FROM tracked_contracts ORDER BY added_at ASC"};
+
+/**
+ * Query generated from SQL:
+ * ```
+ * SELECT * FROM tracked_contracts ORDER BY added_at ASC
+ * ```
+ */
+export const getTrackedContracts = new PreparedQuery<IGetTrackedContractsParams,IGetTrackedContractsResult>(getTrackedContractsIR);
+
+
+/** 'DeleteTrackedContract' parameters type */
+export interface IDeleteTrackedContractParams {
+  contract_address: string;
+}
+
+/** 'DeleteTrackedContract' return type */
+export interface IDeleteTrackedContractResult {
+  contract_address: string;
+}
+
+/** 'DeleteTrackedContract' query type */
+export interface IDeleteTrackedContractQuery {
+  params: IDeleteTrackedContractParams;
+  result: IDeleteTrackedContractResult;
+}
+
+const deleteTrackedContractIR: any = {"usedParamSet":{"contract_address":true},"params":[{"name":"contract_address","required":true,"transform":{"type":"scalar"},"locs":[{"a":55,"b":72}]}],"statement":"DELETE FROM tracked_contracts WHERE contract_address = :contract_address!\nRETURNING contract_address"};
+
+/**
+ * Query generated from SQL:
+ * ```
+ * DELETE FROM tracked_contracts WHERE contract_address = :contract_address!
+ * RETURNING contract_address
+ * ```
+ */
+export const deleteTrackedContract = new PreparedQuery<IDeleteTrackedContractParams,IDeleteTrackedContractResult>(deleteTrackedContractIR);
+
+

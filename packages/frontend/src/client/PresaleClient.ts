@@ -21,6 +21,7 @@ import type {
   WalletsBatchResult,
   WithdrawResult,
 } from "../types";
+import type { TrackedCampaign } from "./syncApi";
 
 export type PresaleMode = "harness" | "chain";
 
@@ -33,6 +34,12 @@ export interface PresaleClient {
   getState(signal?: AbortSignal): Promise<HarnessState>;
   /** Subscribe to a progress stream; returns an unsubscribe fn. */
   subscribeEvents(onEvent: (e: ProgressEvent) => void, onError?: (e: Event) => void): () => void;
+
+  // ── multi-presale registry (the sync-node tracks all of these) ───────────────
+  /** Every campaign the node has indexed — the STM boot contract + user-tracked ones. */
+  listCampaigns(signal?: AbortSignal): Promise<TrackedCampaign[]>;
+  /** Register a contract address to track (throws with a reason if it's not a valid presale). */
+  trackContract(address: string): Promise<TrackedCampaign>;
 
   // ── buyer actions ────────────────────────────────────────────────────────────
   /** Build NIGHT→TOKENX offers (pre-90% they wait for the intermediary batch). */
@@ -62,6 +69,7 @@ export interface PresaleClient {
   joinContract?(opts?: { seed?: string }): Promise<unknown>;
   /** Chain mode only: signal test for a client-side callTx.exchange. */
   tryExchange?(opts?: { seed?: string; totalToken?: number }): Promise<unknown>;
-  /** Chain mode: buyer purchase — build + prove + submit a client-side exchange of `qty`. */
-  buy?(qty: number): Promise<unknown>;
+  /** Chain mode: buyer purchase — build + prove + submit a client-side exchange of `qty`
+      against `contractAddress` (defaults to the boot contract when omitted). */
+  buy?(qty: number, contractAddress?: string): Promise<unknown>;
 }
