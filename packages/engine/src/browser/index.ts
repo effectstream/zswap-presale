@@ -17,5 +17,5 @@ export {
   PRESALE_PRIVATE_STATE_ID,
   type LedgerSummary,
 } from "./providers.ts";
-export { buildProveSubmitExchange, waitForExactNightCoin } from "./exchange.ts";
+export { buildProveSubmitExchange } from "./exchange.ts";
 export { readHoldings } from "./holdings.ts";

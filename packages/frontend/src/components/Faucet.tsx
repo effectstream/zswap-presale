@@ -81,8 +81,8 @@ export function Faucet() {
             </button>
           </div>
           <p className="note" style={{ marginTop: 10 }}>
-            On the local <b>undeployed</b> network the operator funds your wallet directly. (Buys also
-            auto-fund the exact NIGHT they need, so you can purchase a gate-free / post-90% sale right away.)
+            On the local <b>undeployed</b> network the operator funds your wallet directly. Top up here,
+            then buy from the Explore tab — purchases spend your wallet's NIGHT (with change).
           </p>
         </>
       ) : net && PUBLIC_FAUCETS[net] ? (

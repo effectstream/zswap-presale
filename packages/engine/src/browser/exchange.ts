@@ -21,7 +21,7 @@ import {
   NIGHT_COLOR,
   tokenXColor,
   PRESALE_PRIVATE_STATE_ID,
-  findExactCoin,
+  findCoinAtLeast,
   checkImbalances,
   compilePresaleContract,
 } from "../core/index.ts";
@@ -48,21 +48,6 @@ async function submitViaBalancer(provenTx: any): Promise<string> {
   const out = JSON.parse(text);
   if (!out.success) throw new Error(`balancer reported failure: ${text.slice(0, 400)}`);
   return out.transactionHash ?? "(submitted via balancer)";
-}
-
-/** Poll the (live-syncing) facade until it holds a NIGHT coin worth exactly `want`. */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-export async function waitForExactNightCoin(walletFacade: any, want: bigint, timeoutMs = 180_000): Promise<void> {
-  const start = Date.now();
-  while (Date.now() - start < timeoutMs) {
-    try {
-      await findExactCoin(walletFacade, NIGHT_COLOR, want);
-      return;
-    } catch {
-      await new Promise((r) => setTimeout(r, 3000));
-    }
-  }
-  throw new Error(`timed out waiting for an exact ${want} NIGHT coin to sync`);
 }
 
 /** Build + prove + submit a single-buyer NIGHT→TOKENX exchange, client-side. */
@@ -130,13 +115,31 @@ export async function buildProveSubmitExchange(
   const unproven: any = Transaction.fromParts("undeployed", builtTx.guaranteedOffer, undefined, intent);
 
   // 4) Fold the buyer's NIGHT input + self-addressed TOKENX output into segment 0.
-  const { localState, coin } = await findExactCoin(facade, NIGHT_COLOR, totalNight);
+  //    The buyer funds its wallet on demand (the Faucet), so it spends ANY NIGHT coin
+  //    worth >= the cost and sends the remainder back to itself as change — keeping
+  //    NIGHT net-zero in segment 0 without needing an exact-value coin.
+  let coinSel;
+  try {
+    coinSel = await findCoinAtLeast(facade, NIGHT_COLOR, totalNight);
+  } catch {
+    throw new Error(`Insufficient NIGHT to buy (need ${totalNight}). Fund your wallet from the Faucet tab.`);
+  }
+  const { localState, coin } = coinSel;
+  const coinValue = coin.value as bigint;
   const [, nightInput] = localState.spend(wr.zswapSecretKeys, coin, SEGMENT);
-  const nightInputOffer = ZswapOffer.fromInput(nightInput, NIGHT_COLOR, totalNight);
+  const nightInputOffer = ZswapOffer.fromInput(nightInput, NIGHT_COLOR, coinValue);
   const wantCoin = createShieldedCoinInfo(TOKENX_COLOR, totalToken);
   const tokenOutput = ZswapOutput.new(wantCoin, SEGMENT, wr.zswapSecretKeys.coinPublicKey, wr.zswapSecretKeys.encryptionPublicKey);
   const tokenOutputOffer = ZswapOffer.fromOutput(tokenOutput, TOKENX_COLOR, totalToken);
-  const buyerLegs = nightInputOffer.merge(tokenOutputOffer);
+  let buyerLegs = nightInputOffer.merge(tokenOutputOffer);
+  // Change: send (coinValue - totalNight) NIGHT back to self so NIGHT nets to 0.
+  const change = coinValue - totalNight;
+  if (change > 0n) {
+    const changeCoin = createShieldedCoinInfo(NIGHT_COLOR, change);
+    const changeOutput = ZswapOutput.new(changeCoin, SEGMENT, wr.zswapSecretKeys.coinPublicKey, wr.zswapSecretKeys.encryptionPublicKey);
+    const changeOffer = ZswapOffer.fromOutput(changeOutput, NIGHT_COLOR, change);
+    buyerLegs = buyerLegs.merge(changeOffer);
+  }
   unproven.guaranteedOffer = unproven.guaranteedOffer ? unproven.guaranteedOffer.merge(buyerLegs) : buyerLegs;
 
   // 5) Pre-flight: both NIGHT and TOKENX must net to 0 in segment 0.

@@ -61,10 +61,10 @@ async function getJson<T>(path: string, signal?: AbortSignal): Promise<T | null>
 }
 
 /** The real client-side NIGHT→TOKENX exchange: the buyer's PERSISTENT browser wallet
-    builds + proves + submits the segment-0 construction via the balancer. Gate-free /
-    post-90% (pre-90% needs the operator intermediary). On undeployed the operator funds
-    the persistent wallet's seed with the exact coin (dev faucet); on real networks the
-    buyer funds it via the public faucet. */
+    builds + proves + submits the segment-0 construction via the balancer, spending from
+    its own (faucet-funded) NIGHT balance with change. Gate-free / post-90% (pre-90%
+    needs the operator intermediary). The buyer tops up on demand via the Faucet tab —
+    there is no per-buy auto-funding. */
 async function clientExchange(totalToken: bigint, contractAddress?: string): Promise<{
   txHash: string;
   totalToken: string;
@@ -72,7 +72,7 @@ async function clientExchange(totalToken: bigint, contractAddress?: string): Pro
   shieldedAddress?: string;
   tokens?: string;
 }> {
-  const { fetchMidnightConfig, readContractLedger, buildProveSubmitExchange, waitForExactNightCoin, readHoldings } =
+  const { fetchMidnightConfig, readContractLedger, buildProveSubmitExchange, readHoldings } =
     await import("@midnight-preorder/engine/browser");
   const { getWallet } = await import("./walletStore");
   // Target the selected contract (defaults to the boot contract when omitted) so a
@@ -83,32 +83,13 @@ async function clientExchange(totalToken: bigint, contractAddress?: string): Pro
   const totalNight = price * totalToken;
 
   // The persistent browser wallet (same seed across buys; TOKENX accumulates in it).
+  // It must already hold enough NIGHT — funded on demand via the Faucet tab.
   const wallet = await getWallet(cfg);
-
-  // Dev faucet (undeployed): the operator funds the persistent wallet's seed with the
-  // exact NIGHT coin the segment-0 construction spends. On real networks the wallet is
-  // already funded (public faucet), so a failure here is non-fatal — try the buy anyway.
-  try {
-    const fundRes = await fetch("/api/fund-seed", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ seed: wallet.seed, night: totalNight.toString() }),
-    });
-    if (!fundRes.ok && cfg.networkId === "undeployed") {
-      throw new Error(`fund-seed ${fundRes.status}: ${(await fundRes.text()).slice(0, 200)}`);
-    }
-  } catch (e) {
-    if (cfg.networkId === "undeployed") throw e;
-    /* real network: rely on the buyer's own faucet-funded balance */
-  }
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  await waitForExactNightCoin((wallet as any).walletFacade, totalNight, 180_000);
-
   const res = await buildProveSubmitExchange(wallet, cfg, totalToken, totalNight);
   const held = await readHoldings(wallet, cfg.contractAddress).catch(() => ({ tokens: 0n }));
   return {
     ...res,
-    shieldedAddress: wallet.shieldedAddress,
+    shieldedAddress: wallet.shieldedAddressBech32 ?? wallet.shieldedAddress,
     totalToken: totalToken.toString(),
     totalNight: totalNight.toString(),
     tokens: held.tokens.toString(),

@@ -37,6 +37,29 @@ export async function findExactCoin(walletFacade: any, color: unknown, want: big
   return { localState, coin: exact.coin };
 }
 
+/** Find the smallest synced shielded coin of `color` worth at least `min` (the buy
+    spends it and returns change). Throws if no single coin covers `min`. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export async function findCoinAtLeast(walletFacade: any, color: unknown, min: bigint) {
+  const state = await firstValue<unknown>(walletFacade.state());
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const localState = (state as any)?.shielded?.state?.state;
+  if (!localState) throw new Error("could not read ZswapLocalState (shielded.state.state)");
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const available: any[] = (state as any)?.shielded?.availableCoins ?? [];
+  const matches = available
+    .filter((c) => c.coin.type === color && (c.coin.value as bigint) >= min)
+    .sort((a, b) => ((a.coin.value as bigint) < (b.coin.value as bigint) ? -1 : 1));
+  const chosen = matches[0];
+  if (!chosen) {
+    const total = available
+      .filter((c) => c.coin.type === color)
+      .reduce((s, c) => s + (c.coin.value as bigint), 0n);
+    throw new Error(`no single coin worth >= ${min} (total balance ${total})`);
+  }
+  return { localState, coin: chosen.coin };
+}
+
 /** Net imbalance of two colors in a given segment of an unproven tx (0 = balanced). */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function checkImbalances(tx: any, segment: number, colorA: unknown, colorB: unknown): { a: bigint; b: bigint } {
