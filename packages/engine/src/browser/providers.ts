@@ -1,26 +1,20 @@
-// Browser-side Midnight provider stack + contract reads, modeled on
-// ~/effectstream-b/templates/zswap-da. Two entry points:
-//   - readContractLedger(cfg): no wallet — just the indexer, to decode the contract's
-//     real ledger in the browser (the cheapest proof the SDK works client-side).
+// Browser-side Midnight provider stack + contract reads. Two entry points:
+//   - readContractLedger(cfg): no wallet — decode the contract's ledger via the indexer.
 //   - buildBrowserProviders(wallet, cfg): the full stack (FetchZkConfigProvider +
 //     httpClientProofProvider + indexerPublicDataProvider + levelPrivateStateProvider +
 //     the local wallet as walletProvider/midnightProvider) for findDeployedContract +
 //     callTx writes. Proving runs on the proof server; the browser coordinates.
-//
-// Heavy SDK — only ever lazy-imported in chain mode.
 
 import { setNetworkId } from "@midnight-ntwrk/midnight-js-network-id";
 import { indexerPublicDataProvider } from "@midnight-ntwrk/midnight-js-indexer-public-data-provider";
 import { httpClientProofProvider } from "@midnight-ntwrk/midnight-js-http-client-proof-provider";
 import { FetchZkConfigProvider } from "@midnight-ntwrk/midnight-js-fetch-zk-config-provider";
 import { levelPrivateStateProvider } from "@midnight-ntwrk/midnight-js-level-private-state-provider";
-import { CompiledContract } from "@midnight-ntwrk/compact-js";
 import { findDeployedContract } from "@midnight-ntwrk/midnight-js-contracts";
-import * as PreorderContract from "@midnight-preorder/contract-preorder/contract";
-import { witnesses } from "@midnight-preorder/contract-preorder";
-import type { ConnectedWallet, MidnightConfig } from "./wallet";
+import { compilePresaleContract, PRESALE_PRIVATE_STATE_ID, queryLedger } from "../core/index.ts";
+import type { ConnectedWallet, MidnightConfig } from "./wallet.ts";
 
-export const PRESALE_PRIVATE_STATE_ID = "presale-private-state";
+export { PRESALE_PRIVATE_STATE_ID } from "../core/index.ts";
 /** Buyer private state: zero secrets (cancel + post-90% exchange need no auth). */
 const buyerPrivateState = () => ({ intermediarySecret: new Uint8Array(32), ownerSecret: new Uint8Array(32) });
 
@@ -39,14 +33,13 @@ export interface LedgerSummary {
 
 const s = (v: unknown): string => (typeof v === "bigint" ? v.toString() : String(v));
 
-/** Read + decode the presale contract's on-chain ledger directly from the indexer
-    (no wallet needed). Proves the browser SDK can read our real contract. */
+/** Read + decode the presale contract's on-chain ledger directly from the indexer. */
 export async function readContractLedger(cfg: MidnightConfig): Promise<LedgerSummary | null> {
-  setNetworkId(cfg.networkId as never);
-  const pub = indexerPublicDataProvider(cfg.indexer, cfg.indexerWS);
-  const state = await pub.queryContractState(cfg.contractAddress);
-  if (!state) return null;
-  const l = PreorderContract.ledger(state.data) as Record<string, unknown>;
+  const l = await queryLedger(
+    { indexer: cfg.indexer, indexerWS: cfg.indexerWS, networkId: cfg.networkId },
+    cfg.contractAddress,
+  );
+  if (!l) return null;
   return {
     price: s(l.price),
     targetTokens: s(l.targetTokens),
@@ -69,8 +62,8 @@ export function buildBrowserProviders(wallet: ConnectedWallet, cfg: MidnightConf
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const facade = wallet.walletFacade as any;
 
-  // Turn the local WalletFacade into a WalletProvider & MidnightProvider — the same
-  // shape midnight-js expects (see effectstream chains/midnight-contracts/providers.ts).
+  // Turn the local WalletFacade into a WalletProvider & MidnightProvider — the shape
+  // midnight-js expects (see effectstream chains/midnight-contracts/providers.ts).
   const adapter = {
     getCoinPublicKey: () => wr.zswapSecretKeys.coinPublicKey,
     getEncryptionPublicKey: () => wr.zswapSecretKeys.encryptionPublicKey,
@@ -111,15 +104,7 @@ export function buildBrowserProviders(wallet: ConnectedWallet, cfg: MidnightConf
 export async function joinContract(wallet: ConnectedWallet, cfg: MidnightConfig) {
   setNetworkId(cfg.networkId as never);
   const providers = buildBrowserProviders(wallet, cfg);
-  const compiledContract = CompiledContract.make(
-    "contract-preorder",
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    (PreorderContract as any).Contract,
-  ).pipe(
-    CompiledContract.withWitnesses(witnesses as never),
-    // Browser fetches ZK assets via FetchZkConfigProvider; this path just satisfies the API.
-    CompiledContract.withCompiledFileAssets("./"),
-  );
+  const compiledContract = compilePresaleContract();
   const contract = await findDeployedContract(providers, {
     contractAddress: cfg.contractAddress,
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -132,9 +117,8 @@ export async function joinContract(wallet: ConnectedWallet, cfg: MidnightConfig)
 
 const big = (v: unknown): string => (typeof v === "bigint" ? v.toString() : String(v ?? ""));
 
-/** Client-side exchange via the standard callTx path. SIGNAL TEST: tells us whether
-    midnight-js handles the mint+receive in one segment, or fails with EffectsCheckFailure
-    (in which case we must port the harness's guaranteed-only construction). */
+/** Client-side exchange via the standard callTx path. SIGNAL TEST only — the real buy
+    path uses the guaranteed-only construction in ./exchange.ts. */
 export async function exchangeClientSide(
   wallet: ConnectedWallet,
   cfg: MidnightConfig,

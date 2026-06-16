@@ -1,14 +1,12 @@
 // Client-side NIGHT→TOKENX exchange — the "load-bearing" guaranteed-only (segment 0)
-// construction, ported from packages/harness/src/exchange.ts to the browser. The
-// standard callTx path fails proving (the mint lands in a fallible segment), so we
-// re-assemble the exchange call guaranteed-only and fold the buyer's NIGHT-input +
-// self-addressed TOKENX-output into the single guaranteed offer, then prove + submit
-// via the balancer (which pays DUST). Single-buyer self-serve (post-90% / gate-free).
+// construction. The standard callTx path fails proving (the mint lands in a fallible
+// segment), so we re-assemble the exchange call guaranteed-only and fold the buyer's
+// NIGHT-input + self-addressed TOKENX-output into the single guaranteed offer, then
+// prove + submit via the balancer (which pays DUST). Single-buyer self-serve
+// (post-90% / gate-free).
 
 import {
-  shieldedToken,
   createShieldedCoinInfo,
-  rawTokenType,
   ZswapOutput,
   ZswapOffer,
   ContractCallPrototype,
@@ -18,64 +16,17 @@ import {
   communicationCommitmentRandomness,
 } from "@midnight-ntwrk/ledger-v8";
 import { createUnprovenCallTx } from "@midnight-ntwrk/midnight-js-contracts";
-import { CompiledContract } from "@midnight-ntwrk/compact-js";
-import * as PreorderContract from "@midnight-preorder/contract-preorder/contract";
-import { witnesses } from "@midnight-preorder/contract-preorder";
-import { buildBrowserProviders, PRESALE_PRIVATE_STATE_ID } from "./providers";
-import type { ConnectedWallet, MidnightConfig } from "./wallet";
-
-const SEGMENT = 0;
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-const NIGHT_COLOR: any = (shieldedToken() as any).raw;
-// TOKENX color = rawTokenType(0x08×32 domain, contract) — mirrors harness tokenXColor.
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-const tokenXColor = (addr: string): any => rawTokenType(new Uint8Array(32).fill(0x08), addr);
-
-// First emitted value of an rxjs-style observable, without importing rxjs.
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function firstValue<T>(obs: any): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    let sub: any;
-    sub = obs.subscribe({
-      next: (v: T) => {
-        resolve(v);
-        queueMicrotask(() => sub?.unsubscribe?.());
-      },
-      error: reject,
-    });
-  });
-}
-
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-async function findExactCoin(walletFacade: any, color: unknown, want: bigint) {
-  const state = await firstValue<unknown>(walletFacade.state());
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const localState = (state as any)?.shielded?.state?.state;
-  if (!localState) throw new Error("could not read ZswapLocalState (shielded.state.state)");
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const available: any[] = (state as any)?.shielded?.availableCoins ?? [];
-  const matches = available.filter((c) => c.coin.type === color);
-  const exact = matches.find((c) => c.coin.value === want);
-  if (!exact) {
-    throw new Error(`no coin worth exactly ${want} (available: ${matches.map((c) => c.coin.value).join(", ") || "none"})`);
-  }
-  return { localState, coin: exact.coin };
-}
-
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function checkImbalances(tx: any, segment: number, colorA: unknown, colorB: unknown): { a: bigint; b: bigint } {
-  const m: Map<unknown, bigint> = tx.imbalances(segment);
-  let a = 0n;
-  let b = 0n;
-  for (const [tt, v] of m) {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const raw = (tt as any)?.raw ?? (tt as any)?.tag ?? String(tt);
-    if (raw === colorA) a += v;
-    if (raw === colorB) b += v;
-  }
-  return { a, b };
-}
+import {
+  SEGMENT,
+  NIGHT_COLOR,
+  tokenXColor,
+  PRESALE_PRIVATE_STATE_ID,
+  findExactCoin,
+  checkImbalances,
+  compilePresaleContract,
+} from "../core/index.ts";
+import { buildBrowserProviders } from "./providers.ts";
+import type { ConnectedWallet, MidnightConfig } from "./wallet.ts";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 async function submitViaBalancer(provenTx: any): Promise<string> {
@@ -135,11 +86,7 @@ export async function buildProveSubmitExchange(
   psp.setContractAddress?.(contractAddress);
   await psp.set(PRESALE_PRIVATE_STATE_ID, { intermediarySecret: new Uint8Array(32), ownerSecret: new Uint8Array(32) });
 
-  const compiledContract = CompiledContract.make(
-    "contract-preorder",
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    (PreorderContract as any).Contract,
-  ).pipe(CompiledContract.withWitnesses(witnesses as never), CompiledContract.withCompiledFileAssets("./"));
+  const compiledContract = compilePresaleContract();
 
   // 1) Build exchange() call (the SDK puts the transcript in a partition).
   // eslint-disable-next-line @typescript-eslint/no-explicit-any

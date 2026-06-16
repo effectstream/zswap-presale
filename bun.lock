@@ -73,6 +73,25 @@
         "@paima/pgtyped-cli": "^2.4.5",
       },
     },
+    "packages/engine": {
+      "name": "@midnight-preorder/engine",
+      "version": "0.1.0",
+      "dependencies": {
+        "@effectstream/wallets": "^0.100.22",
+        "@midnight-ntwrk/compact-js": "2.5.0",
+        "@midnight-ntwrk/ledger-v8": "8.0.3",
+        "@midnight-ntwrk/midnight-js-contracts": "4.0.4",
+        "@midnight-ntwrk/midnight-js-fetch-zk-config-provider": "4.0.4",
+        "@midnight-ntwrk/midnight-js-http-client-proof-provider": "4.0.4",
+        "@midnight-ntwrk/midnight-js-indexer-public-data-provider": "4.0.4",
+        "@midnight-ntwrk/midnight-js-level-private-state-provider": "4.0.4",
+        "@midnight-ntwrk/midnight-js-network-id": "4.0.4",
+        "@midnight-ntwrk/midnight-js-types": "4.0.4",
+        "@midnight-ntwrk/onchain-runtime-v3": "3.0.0",
+        "@midnight-ntwrk/wallet-sdk-address-format": "3.1.0",
+        "@midnight-preorder/contract-preorder": "workspace:*",
+      },
+    },
     "packages/frontend": {
       "name": "@midnight-preorder/frontend",
       "version": "0.1.0",
@@ -91,6 +110,7 @@
         "@midnight-ntwrk/onchain-runtime-v3": "3.0.0",
         "@midnight-ntwrk/wallet-sdk-address-format": "3.1.0",
         "@midnight-preorder/contract-preorder": "workspace:*",
+        "@midnight-preorder/engine": "workspace:*",
         "@sinclair/typebox": "0.34.41",
         "react": "^18.3.1",
         "react-dom": "^18.3.1",
@@ -515,6 +535,8 @@
     "@midnight-preorder/contracts-midnight": ["@midnight-preorder/contracts-midnight@workspace:packages/contracts-midnight"],
 
     "@midnight-preorder/database": ["@midnight-preorder/database@workspace:packages/database"],
+
+    "@midnight-preorder/engine": ["@midnight-preorder/engine@workspace:packages/engine"],
 
     "@midnight-preorder/frontend": ["@midnight-preorder/frontend@workspace:packages/frontend"],
 

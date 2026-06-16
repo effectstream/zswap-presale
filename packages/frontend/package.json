@@ -16,6 +16,7 @@
     "@effectstream/wallets": "^0.100.22",
     "@effectstream/midnight-contracts": "0.100.17",
     "@midnight-preorder/contract-preorder": "workspace:*",
+    "@midnight-preorder/engine": "workspace:*",
     "@midnight-ntwrk/compact-js": "2.5.0",
     "@midnight-ntwrk/ledger-v8": "8.0.3",
     "@midnight-ntwrk/onchain-runtime-v3": "3.0.0",

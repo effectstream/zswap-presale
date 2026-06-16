@@ -70,9 +70,8 @@ async function clientExchange(totalToken: bigint, contractAddress?: string): Pro
   walletId?: string;
   shieldedAddress?: string;
 }> {
-  const { fetchMidnightConfig, connectLocalWallet } = await import("./wallet");
-  const { readContractLedger } = await import("./providers");
-  const { buildProveSubmitExchange, waitForExactNightCoin } = await import("./exchange-build");
+  const { fetchMidnightConfig, connectLocalWallet, readContractLedger, buildProveSubmitExchange, waitForExactNightCoin } =
+    await import("@midnight-preorder/engine/browser");
   // Target the selected contract (defaults to the boot contract when omitted) so a
   // buyer can purchase any tracked presale, not just the node's boot one.
   const cfg = await fetchMidnightConfig(contractAddress);
@@ -148,22 +147,20 @@ export const chainClient: PresaleClient = {
   /** Bring up a real local Midnight wallet (facade mode) on the configured network.
       Lazy-imports the heavy SDK so it never touches the harness/demo bundle. */
   async connectWallet(opts?: { seed?: string }): Promise<unknown> {
-    const { fetchMidnightConfig, connectLocalWallet } = await import("./wallet");
+    const { fetchMidnightConfig, connectLocalWallet } = await import("@midnight-preorder/engine/browser");
     const cfg = await fetchMidnightConfig();
     return connectLocalWallet(cfg, opts);
   },
 
   /** Read + decode the contract ledger directly via the browser SDK (no wallet). */
   async readChainLedger(): Promise<unknown> {
-    const { fetchMidnightConfig } = await import("./wallet");
-    const { readContractLedger } = await import("./providers");
+    const { fetchMidnightConfig, readContractLedger } = await import("@midnight-preorder/engine/browser");
     return readContractLedger(await fetchMidnightConfig());
   },
 
   /** Connect a wallet + join the deployed contract; returns the available circuits. */
   async joinContract(opts?: { seed?: string }): Promise<unknown> {
-    const { fetchMidnightConfig, connectLocalWallet } = await import("./wallet");
-    const { joinContract } = await import("./providers");
+    const { fetchMidnightConfig, connectLocalWallet, joinContract } = await import("@midnight-preorder/engine/browser");
     const cfg = await fetchMidnightConfig();
     const wallet = await connectLocalWallet(cfg, opts);
     const { contract } = await joinContract(wallet, cfg);

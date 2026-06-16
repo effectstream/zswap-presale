@@ -1,14 +1,11 @@
 // Real Midnight wallet for the browser, via @effectstream/wallets.
 //
-// We use the LOCAL (seed-based) connector in *facade mode* — `walletLogin({mode:
-// MidnightLocal})` only does signing-only, so we call MidnightLocalConnector.
-// connectFromSeed({networkUrls}) directly to get the full WalletFacade (shielded +
-// dust + unshielded), which can build/balance/prove/submit against the local
-// `undeployed` stack. Proving itself runs on the proof server (the facade ships the
-// unproven tx there) — the browser only coordinates.
+// We use the LOCAL (seed-based) connector in *facade mode*: MidnightLocalConnector.
+// connectFromSeed({networkUrls}) gives the full WalletFacade (shielded + dust +
+// unshielded), which can build/balance/prove/submit. Proving runs on the proof server
+// (the facade ships the unproven tx there) — the browser only coordinates.
 //
-// This module pulls in the heavy Midnight SDK (ledger-v8 / onchain-runtime WASM), so
-// it is only ever loaded lazily, in chain mode (never in the harness/demo bundle).
+// Heavy Midnight SDK (ledger-v8 / onchain-runtime WASM) — only ever loaded lazily.
 
 import { MidnightLocalConnector, type MidnightLocalApi } from "@effectstream/wallets/midnight-local";
 
