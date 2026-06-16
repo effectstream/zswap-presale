@@ -1,9 +1,11 @@
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { usePresaleClient } from "../client/context";
 import { useAction } from "../hooks/useAction";
-import type { HarnessState } from "../types";
+import type { DeployBody, DeployResult, HarnessState } from "../types";
 import { Icon } from "./icons";
 import { ActionStatus } from "./primitives";
+
+const sleep = (ms: number) => new Promise<void>((res) => setTimeout(res, ms));
 
 /**
  * Creator action — deploy a new presale. Lives in the "My Presales" section (the
@@ -17,8 +19,35 @@ export function DeployPresale({ state, refresh }: { state: HarnessState | null; 
   const [target, setTarget] = useState(campaign?.targetTokens || 100);
   const [nightReleased, setNightReleased] = useState(campaign ? campaign.nightMode === 1 : true);
   const [tokenName, setTokenName] = useState("");
+  const [tracked, setTracked] = useState<boolean | null>(null);
   const client = usePresaleClient();
-  const deploy = useAction(client.deploy, refresh);
+
+  // Deploy, then auto-register the new contract with the sync-node so it persists in
+  // Explore (the active-contract union only surfaces the *current* sale; tracking adds
+  // it to the registry + poller permanently). The indexer can lag a block right after
+  // deploy, so retry the POST briefly — it's best-effort either way.
+  const deployAndTrack = useCallback(
+    async (body: DeployBody): Promise<DeployResult> => {
+      setTracked(null);
+      const result = await client.deploy(body);
+      const addr = result?.contractAddress;
+      if (addr) {
+        for (let i = 0; i < 5; i++) {
+          try {
+            await client.trackContract(addr);
+            setTracked(true);
+            break;
+          } catch {
+            if (i < 4) await sleep(1500);
+            else setTracked(false);
+          }
+        }
+      }
+      return result;
+    },
+    [client],
+  );
+  const deploy = useAction(deployAndTrack, refresh);
 
   return (
     <section className="zs-card pcard">
@@ -65,7 +94,11 @@ export function DeployPresale({ state, refresh }: { state: HarnessState | null; 
           <button type="submit" className="zs-btn zs-btn--primary zs-btn--sm" disabled={deploy.pending}>
             <Icon.spark /> {deploy.pending ? "Deploying…" : "Deploy presale"}
           </button>
-          <ActionStatus pending={deploy.pending} error={deploy.error} ok={deploy.result ? "Deployed" : null} />
+          <ActionStatus
+            pending={deploy.pending}
+            error={deploy.error}
+            ok={deploy.result ? (tracked === false ? "Deployed — appearing in Explore shortly" : "Deployed & tracked in Explore") : null}
+          />
         </div>
       </form>
     </section>
