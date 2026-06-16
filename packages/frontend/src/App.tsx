@@ -1,19 +1,16 @@
 import { useState } from "react";
 import { useHarnessState } from "./hooks/useHarnessState";
 import { useBuyer } from "./hooks/useBuyer";
-import { BuyPanel } from "./components/BuyPanel";
 import { DeployPresale } from "./components/DeployPresale";
 import { ExplorePresales } from "./components/ExplorePresales";
 import { HoldingsPanel } from "./components/HoldingsPanel";
 import { HowItWorks } from "./components/HowItWorks";
 import { LogDrawer } from "./components/LogDrawer";
-import { PresaleCard } from "./components/PresaleCard";
 import { Mark, Icon } from "./components/icons";
-import { ConnIndicator, tokenMeta } from "./components/primitives";
+import { ConnIndicator } from "./components/primitives";
 
-type Section = "presale" | "explore" | "mine" | "how";
+type Section = "explore" | "mine" | "how";
 const SECTIONS: ReadonlyArray<readonly [Section, string]> = [
-  ["presale", "Presale"],
   ["explore", "Explore"],
   ["mine", "My Presales"],
   ["how", "How it works"],
@@ -21,31 +18,23 @@ const SECTIONS: ReadonlyArray<readonly [Section, string]> = [
 
 /**
  * Buyer-first presale page. A reference-style pill-tab header switches between the
- * Presale (buy), My tickets (holdings) and How it works sections. Every operator/test
- * control (deploy, simulate buyers, run the batch, withdraw, cancel all) lives behind
- * subtle contextual "Advanced" disclosures, and logs + diagnostics live in a toggleable
- * right drawer — all hidden by default.
+ * Explore (browse + buy any tracked presale), My Presales (holdings + deploy) and How
+ * it works sections. Every operator/test control (deploy, simulate buyers, run the
+ * batch, withdraw, cancel all) lives behind subtle contextual "Advanced" disclosures,
+ * and logs + diagnostics live in a toggleable right drawer — all hidden by default.
  */
 export function App() {
   const { state, connected, error, loading, lastUpdated, refresh } = useHarnessState(3000);
   const buyer = useBuyer(state, refresh);
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [section, setSection] = useState<Section>("presale");
-
-  const meta = tokenMeta(state?.campaign);
-  const hasCampaign = Boolean(state?.campaign);
+  const [section, setSection] = useState<Section>("explore");
 
   const hero =
-    section === "presale"
-      ? {
-          t: hasCampaign ? `Prepurchase ${meta.name}` : "ZSwap Presale",
-          s: hasCampaign ? `Commit NIGHT for shielded ${meta.ticker} — settles automatically at 90%.` : "No sale yet — deploy one from My Presales ▸ Deploy a presale.",
-        }
-      : section === "explore"
-        ? { t: "Explore presales", s: "Every presale this node tracks — or paste a contract address to track a new one." }
-        : section === "mine"
-          ? { t: "My Presales", s: "Your holdings and refunds — or deploy a new presale." }
-          : { t: "How it works", s: "The shielded presale lifecycle, end to end." };
+    section === "explore"
+      ? { t: "Explore presales", s: "Browse and buy any presale this node tracks — or paste a contract address to track a new one." }
+      : section === "mine"
+        ? { t: "My Presales", s: "Your holdings and refunds — or deploy a new presale." }
+        : { t: "How it works", s: "The shielded presale lifecycle, end to end." };
 
   return (
     <div className="app">
@@ -110,16 +99,7 @@ export function App() {
               </div>
             </div>
 
-            {section === "presale" ? (
-              <div className="grid2">
-                <div className="col">
-                  <PresaleCard state={state} refresh={refresh} buyer={buyer} />
-                </div>
-                <div className="col col--buy">
-                  <BuyPanel state={state} refresh={refresh} buyer={buyer} />
-                </div>
-              </div>
-            ) : section === "explore" ? (
+            {section === "explore" ? (
               <ExplorePresales globalState={state} refreshGlobal={refresh} />
             ) : section === "mine" ? (
               <div className="col-narrow">

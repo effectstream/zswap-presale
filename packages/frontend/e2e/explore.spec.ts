@@ -13,11 +13,15 @@ test.describe("Explore — multi-presale list + track input", () => {
 
   test("lists every tracked presale", async ({ page }) => {
     const items = page.locator(".explore__item");
-    // The stack tracks at least the boot contract; this run also has a 2nd (Mango).
+    // The list is the sync-node registry (boot Batata + the tracked Mango) unioned with
+    // the harness's active contract, so the exact count varies with stack state — assert
+    // the two known registry entries are present rather than a fixed count.
     await expect(items.first()).toBeVisible({ timeout: 20_000 });
-    await expect(items).toHaveCount(2, { timeout: 20_000 });
-    await expect(page.locator(".explore__itemname", { hasText: "Batata" })).toBeVisible();
-    await expect(page.locator(".explore__itemname", { hasText: "Mango" })).toBeVisible();
+    expect(await items.count()).toBeGreaterThanOrEqual(2);
+    // Identify the two known registry entries by their unique address prefix — token
+    // names can collide across contracts (the operator may deploy several "Batata"s).
+    await expect(page.getByText("25c768", { exact: false }).first()).toBeVisible(); // boot Batata
+    await expect(page.getByText("419120", { exact: false }).first()).toBeVisible(); // tracked Mango
   });
 
   test("selecting a presale renders its detail + buy box", async ({ page }) => {

@@ -468,6 +468,8 @@ h1, h2, h3, p { margin: 0; }
 .explore__itemsub { display: flex; align-items: center; gap: 8px; }
 .explore__boot { font-size: 10.5px; }
 .explore__detail { min-width: 0; }
+/* prepurchase block merged into the detail card */
+.pcard__buy { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line); }
 
 /* ---- responsive --------------------------------------------- */
 @media (max-width: 920px) {

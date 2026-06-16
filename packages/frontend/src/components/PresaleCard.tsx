@@ -97,7 +97,7 @@ function Stat({ k, v }: { k: string; v: string }) {
 }
 
 // ── see-data: raw chain details ──────────────────────────────────────────────
-function ChainDetails({ state }: { state: HarnessState | null }) {
+export function ChainDetails({ state }: { state: HarnessState | null }) {
   const c = state?.campaign;
   if (!c) return null;
   return (
@@ -114,7 +114,7 @@ function ChainDetails({ state }: { state: HarnessState | null }) {
 }
 
 // ── owner: withdraw the vault (released mode, after lock) ─────────────────────
-function WithdrawControl({ state, refresh }: { state: HarnessState | null; refresh: () => void }) {
+export function WithdrawControl({ state, refresh }: { state: HarnessState | null; refresh: () => void }) {
   const c = state?.campaign;
   const released = c?.nightMode === 1;
   const locked = c?.status === 1;

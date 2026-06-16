@@ -1,20 +1,24 @@
 import { useEffect, useMemo, useState } from "react";
 import { usePresaleClient } from "../client/context";
 import type { TrackedCampaign } from "../client/syncApi";
-import { useBuyer } from "../hooks/useBuyer";
+import { useBuyer, type UseBuyer } from "../hooks/useBuyer";
 import type { HarnessState } from "../types";
+import { OperatorTools } from "./BuyPanel";
 import { Icon } from "./icons";
-import { Coin, fmt, Mono, Progress, shortHash, StatusBadge, tokenMeta } from "./primitives";
+import { ChainDetails, WithdrawControl } from "./PresaleCard";
+import { Advanced, Coin, fmt, Mono, Progress, shortHash, StatusBadge, tokenMeta } from "./primitives";
 
 const POLL_MS = 5000;
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /**
- * The multi-presale "Explore" view. Lists every campaign the sync-node tracks (its
- * STM boot contract + any POST-registered ones), lets a user register a new one by
- * address, and renders the selected campaign with a buy box that targets *that*
- * contract. Buyer purchases of a non-boot contract need chain mode (the harness only
- * knows its own current contract).
+ * The single buyer-facing view: a multi-presale list (left) + one merged panel that
+ * shows the selected presale's details *and* its prepurchase form together (right).
+ *
+ * The list is the union of every campaign the sync-node tracks (its STM boot contract
+ * + POST-registered ones) and the harness's *active* contract from the live state —
+ * so the operator's freshly-deployed sale always appears even before it's registered.
+ * Buying a non-active contract needs chain mode (the harness only transacts its own).
  */
 export function ExplorePresales({
   globalState,
@@ -40,7 +44,6 @@ export function ExplorePresales({
         if (cancelled) return;
         setCampaigns(cs);
         setListErr(null);
-        setSelected((prev) => prev ?? cs[0]?.contractAddress ?? null);
       } catch (e) {
         if (!cancelled) setListErr(msg(e));
       }
@@ -54,28 +57,44 @@ export function ExplorePresales({
     };
   }, [client, nonce]);
 
-  const selectedCampaign = useMemo(
-    () => campaigns.find((c) => c.contractAddress === selected) ?? null,
-    [campaigns, selected],
-  );
+  const activeAddr = globalState?.contractAddress ?? null;
 
-  // Synthesize a state for the selected campaign so the buyer hook + detail card read
-  // it (holdings come from the global poll — wallet ids are shared across contracts).
-  const selectedState: HarnessState | null = useMemo(
-    () =>
-      selectedCampaign
-        ? {
-            contractAddress: selectedCampaign.contractAddress,
-            campaign: selectedCampaign,
-            wallets: globalState?.wallets ?? [],
-            offers: globalState?.offers ?? [],
-            exchanges: [],
-            cancels: [],
-            withdrawals: [],
-          }
-        : null,
-    [selectedCampaign, globalState],
+  // Merge the harness's active contract (live state) into the registry list, preferring
+  // its fresher data; include it even when it isn't registered with the sync-node.
+  const merged: TrackedCampaign[] = useMemo(() => {
+    const list = campaigns.slice();
+    if (activeAddr && globalState?.campaign) {
+      const activeRow: TrackedCampaign = { ...globalState.campaign, contractAddress: activeAddr };
+      const i = list.findIndex((c) => c.contractAddress === activeAddr);
+      if (i >= 0) list[i] = activeRow;
+      else list.unshift(activeRow);
+    }
+    return list;
+  }, [campaigns, activeAddr, globalState]);
+
+  // Default to the operator's active contract, then the first tracked one.
+  const effectiveSelected = selected ?? activeAddr ?? merged[0]?.contractAddress ?? null;
+  const selectedCampaign = useMemo(
+    () => merged.find((c) => c.contractAddress === effectiveSelected) ?? null,
+    [merged, effectiveSelected],
   );
+  const isActive = !!selectedCampaign && selectedCampaign.contractAddress === activeAddr;
+
+  // For the active contract reuse the full live state (offers/wallets drive the operator
+  // tools); otherwise synthesize a minimal state around the registry row.
+  const selectedState: HarnessState | null = useMemo(() => {
+    if (!selectedCampaign) return null;
+    if (isActive && globalState) return globalState;
+    return {
+      contractAddress: selectedCampaign.contractAddress,
+      campaign: selectedCampaign,
+      wallets: globalState?.wallets ?? [],
+      offers: globalState?.offers ?? [],
+      exchanges: [],
+      cancels: [],
+      withdrawals: [],
+    };
+  }, [selectedCampaign, isActive, globalState]);
 
   const buyer = useBuyer(selectedState, refreshGlobal, selectedCampaign?.contractAddress);
 
@@ -90,19 +109,19 @@ export function ExplorePresales({
         />
         <div className="explore__listhead">
           <span className="zs-field-label">Presales</span>
-          <span className="zs-num explore__count">{campaigns.length}</span>
+          <span className="zs-num explore__count">{merged.length}</span>
         </div>
         {listErr ? <p className="note explore__err">Couldn’t load presales: {listErr}</p> : null}
-        {campaigns.length === 0 && !listErr ? (
+        {merged.length === 0 && !listErr ? (
           <p className="note">No presales tracked yet — paste a contract address above.</p>
         ) : null}
         <ul className="explore__items">
-          {campaigns.map((c) => (
+          {merged.map((c) => (
             <PresaleRow
               key={c.contractAddress}
               campaign={c}
-              active={c.contractAddress === selected}
-              isOperator={c.contractAddress === globalState?.contractAddress}
+              active={c.contractAddress === effectiveSelected}
+              isOperator={c.contractAddress === activeAddr}
               onSelect={() => setSelected(c.contractAddress)}
             />
           ))}
@@ -113,9 +132,11 @@ export function ExplorePresales({
         {selectedCampaign ? (
           <PresaleDetail
             campaign={selectedCampaign}
+            state={selectedState}
             buyer={buyer}
+            refresh={refreshGlobal}
             mode={client.mode}
-            isCurrent={selectedCampaign.contractAddress === globalState?.contractAddress}
+            isActive={isActive}
           />
         ) : (
           <p className="note" style={{ padding: "40px 0", textAlign: "center" }}>
@@ -216,120 +237,36 @@ function PresaleRow({
   );
 }
 
-// ── selected-presale detail + buy box ──────────────────────────────────────────
+// ── merged detail + prepurchase panel ──────────────────────────────────────────
 function PresaleDetail({
   campaign,
+  state,
   buyer,
+  refresh,
   mode,
-  isCurrent,
+  isActive,
 }: {
   campaign: TrackedCampaign;
-  buyer: ReturnType<typeof useBuyer>;
+  state: HarnessState | null;
+  buyer: UseBuyer;
+  refresh: () => void;
   mode: "harness" | "chain";
-  isCurrent: boolean;
+  isActive: boolean;
 }) {
   const meta = tokenMeta(campaign);
   const released = campaign.nightMode === 1;
-  const raised = campaign.nightReceived;
   const target = campaign.targetTokens;
   const price = campaign.price;
-
-  return (
-    <div className="grid2">
-      <div className="col">
-        <section className="zs-card pcard">
-          <div className="pcard__head">
-            <Coin meta={meta} size="lg" />
-            <div style={{ flex: 1, minWidth: 0 }}>
-              <div className="pcard__name">
-                {meta.name} <span style={{ color: "var(--ink-3)", fontWeight: 600 }}>· {meta.ticker}</span>
-              </div>
-              <span className="pcard__addr">
-                <Mono title={campaign.contractAddress}>{shortHash(campaign.contractAddress, 10, 6)}</Mono>
-              </span>
-            </div>
-            <StatusBadge status={campaign.status} />
-          </div>
-
-          <p className="pcard__desc">
-            A fixed-price, shielded {meta.name} sale on Midnight. {fmt(price)} NIGHT per {meta.ticker};{" "}
-            {released
-              ? "banked NIGHT is owner-withdrawable once the sale locks (presale)."
-              : "banked NIGHT stays locked in the contract forever (pump.fun)."}
-          </p>
-
-          <div className="statgrid">
-            <Stat k="Token price" v={`${fmt(price)} NIGHT`} />
-            <Stat k="Total supply" v={`${fmt(target)} ${meta.ticker}`} />
-            <Stat k="Raised" v={`${fmt(raised)} / ${fmt(target * price)} NIGHT`} />
-            <Stat k="Mode" v={released ? "Presale" : "pump.fun"} />
-          </div>
-
-          <Progress
-            value={campaign.tokensSold}
-            max={target}
-            marker={campaign.threshold90 > 0 ? campaign.threshold90 : undefined}
-            markerLabel={`90% self-serve threshold (${fmt(campaign.threshold90)} ${meta.ticker})`}
-            unit={meta.ticker}
-          />
-
-          <div className="diag" style={{ marginTop: 14 }}>
-            <div className="diag__row">
-              <span className="diag__label">Vault (NIGHT)</span>
-              <span className="diag__val">{fmt(campaign.vaultValue)}</span>
-            </div>
-            <div className="diag__row">
-              <span className="diag__label">Exchanges · cancels</span>
-              <span className="diag__val">
-                {campaign.exchangeCount} · {campaign.cancelCount}
-              </span>
-            </div>
-          </div>
-        </section>
-      </div>
-
-      <div className="col col--buy">
-        <BuyBox campaign={campaign} buyer={buyer} mode={mode} isCurrent={isCurrent} />
-      </div>
-    </div>
-  );
-}
-
-function Stat({ k, v }: { k: string; v: string }) {
-  return (
-    <div style={{ minWidth: 0 }}>
-      <div className="zs-tag statgrid__k">{k}</div>
-      <div className="zs-num statgrid__v">{v}</div>
-    </div>
-  );
-}
-
-// A slim buy box (the operator simulation/batch tools from BuyPanel are intentionally
-// omitted here — they target the harness's own contract, not an arbitrary tracked one).
-function BuyBox({
-  campaign,
-  buyer,
-  mode,
-  isCurrent,
-}: {
-  campaign: TrackedCampaign;
-  buyer: ReturnType<typeof useBuyer>;
-  mode: "harness" | "chain";
-  isCurrent: boolean;
-}) {
-  const meta = tokenMeta(campaign);
   const sold = campaign.tokensSold;
-  const target = campaign.targetTokens;
   const remaining = Math.max(0, target - sold);
   const locked = campaign.status === 1;
   const selfServe = campaign.threshold90 > 0 && sold >= campaign.threshold90;
-
-  // Harness mode can only transact its OWN current contract; chain mode buys any.
-  const buyable = mode === "chain" || isCurrent;
+  // Harness mode can only transact its OWN active contract; chain mode buys any.
+  const buyable = mode === "chain" || isActive;
 
   const [qty, setQty] = useState("");
   const n = Math.floor(parseFloat(qty.replace(/,/g, "")) || 0);
-  const cost = n * campaign.price;
+  const cost = n * price;
   const tooMany = n > remaining;
   const canBuy = buyable && !locked && n > 0 && !tooMany && !buyer.busy;
 
@@ -339,7 +276,7 @@ function BuyBox({
     setQty("");
   }
 
-  const label = locked
+  const buyLabel = locked
     ? "Sale locked"
     : !buyable
       ? "Chain mode only"
@@ -348,68 +285,139 @@ function BuyBox({
         : "Prepurchase · shielded ZSwap";
 
   return (
-    <section className="zs-card buy">
-      <div className="buy__top">
-        <div className="zs-field-label">{selfServe ? "Buy tickets" : "Prepurchase tickets"}</div>
-        <button type="button" className="buy__max" onClick={() => setQty(String(remaining))} title="Tickets still available">
-          MAX · {fmt(remaining)}
+    <section className="zs-card pcard">
+      <div className="pcard__head">
+        <Coin meta={meta} size="lg" />
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div className="pcard__name">
+            {meta.name} <span style={{ color: "var(--ink-3)", fontWeight: 600 }}>· {meta.ticker}</span>
+          </div>
+          <span className="pcard__addr">
+            <Mono title={campaign.contractAddress}>{shortHash(campaign.contractAddress, 10, 6)}</Mono>
+          </span>
+        </div>
+        <StatusBadge status={campaign.status} />
+      </div>
+
+      <p className="pcard__desc">
+        A fixed-price, shielded {meta.name} sale on Midnight. {fmt(price)} NIGHT per {meta.ticker};{" "}
+        {released
+          ? "banked NIGHT is owner-withdrawable once the sale locks (presale)."
+          : "banked NIGHT stays locked in the contract forever (pump.fun)."}
+      </p>
+
+      <div className="statgrid">
+        <Stat k="Token price" v={`${fmt(price)} NIGHT`} />
+        <Stat k="Total supply" v={`${fmt(target)} ${meta.ticker}`} />
+        <Stat k="Raised" v={`${fmt(campaign.nightReceived)} / ${fmt(target * price)} NIGHT`} />
+        <Stat k="Mode" v={released ? "Presale" : "pump.fun"} />
+      </div>
+
+      <Progress
+        value={sold}
+        max={target}
+        marker={campaign.threshold90 > 0 ? campaign.threshold90 : undefined}
+        markerLabel={`90% self-serve threshold (${fmt(campaign.threshold90)} ${meta.ticker})`}
+        unit={meta.ticker}
+      />
+
+      {buyer.heldTokens > 0 || buyer.committedTokens > 0 ? (
+        <div className={`holds${buyer.heldTokens > 0 ? "" : " holds--pending"}`}>
+          <Icon.shield style={{ color: buyer.heldTokens > 0 ? "var(--accent)" : "var(--ink-3)", flex: "0 0 auto" }} />
+          <span className="holds__txt">
+            {buyer.heldTokens > 0 ? (
+              <>You own <b className="zs-num" style={{ color: "var(--accent)" }}>{fmt(buyer.heldTokens)} {meta.ticker}</b></>
+            ) : null}
+            {buyer.heldTokens > 0 && buyer.committedTokens > 0 ? " · " : null}
+            {buyer.committedTokens > 0 ? (
+              <>committed <b className="zs-num">{fmt(buyer.committedTokens)} {meta.ticker}</b> (settling at 90%)</>
+            ) : null}
+          </span>
+        </div>
+      ) : null}
+
+      {/* ── prepurchase (merged into the detail panel) ── */}
+      <div className="pcard__buy">
+        <div className="buy__top">
+          <div className="zs-field-label">{selfServe ? "Buy tickets" : "Prepurchase tickets"}</div>
+          <button type="button" className="buy__max" onClick={() => setQty(String(remaining))} title="Tickets still available">
+            MAX · {fmt(remaining)}
+          </button>
+        </div>
+
+        <div className="zs-field buy__row">
+          <input
+            className="zs-amount"
+            value={qty}
+            onChange={(e) => setQty(e.target.value.replace(/[^0-9,]/g, ""))}
+            placeholder="0"
+            inputMode="numeric"
+            aria-label="Ticket quantity"
+            style={{ color: qty ? "var(--ink)" : "var(--ink-4)" }}
+          />
+          <span className="buy__unit">
+            <Coin meta={meta} size="sm" /> {meta.ticker}
+          </span>
+        </div>
+
+        <div className="buy__meta">
+          <span className="buy__cost">
+            Cost · <b className={`zs-num${tooMany ? " is-bad" : ""}`}>{fmt(cost)} NIGHT</b>
+          </span>
+          <span className="zs-num" style={{ color: "var(--ink-3)" }}>
+            {fmt(remaining)} of {fmt(target)} left
+          </span>
+        </div>
+
+        {tooMany ? (
+          <div className="buy__err">
+            Only <b className="zs-num">{fmt(remaining)}</b> tickets remain.
+          </div>
+        ) : null}
+
+        <button
+          type="button"
+          className={`zs-btn zs-btn--block${canBuy ? " zs-btn--primary" : ""}`}
+          style={{ marginTop: 12 }}
+          onClick={() => void submit()}
+          disabled={!canBuy}
+        >
+          <Icon.shield /> {buyer.busy ? "Working…" : buyLabel}
         </button>
-      </div>
 
-      <div className="zs-field buy__row">
-        <input
-          className="zs-amount"
-          value={qty}
-          onChange={(e) => setQty(e.target.value.replace(/[^0-9,]/g, ""))}
-          placeholder="0"
-          inputMode="numeric"
-          aria-label="Ticket quantity"
-          style={{ color: qty ? "var(--ink)" : "var(--ink-4)" }}
-        />
-        <span className="buy__unit">
-          <Coin meta={meta} size="sm" /> {meta.ticker}
-        </span>
-      </div>
+        {buyer.error ? <div className="buy__err" style={{ textAlign: "center" }}>{buyer.error}</div> : null}
+        {buyer.done && !buyer.error ? (
+          <div className="action-status action-status--ok" style={{ display: "block", textAlign: "center", marginTop: 8 }}>
+            {buyer.done}
+          </div>
+        ) : null}
 
-      <div className="buy__meta">
-        <span className="buy__cost">
-          Cost · <b className={`zs-num${tooMany ? " is-bad" : ""}`}>{fmt(cost)} NIGHT</b>
-        </span>
-        <span className="zs-num" style={{ color: "var(--ink-3)" }}>
-          {fmt(remaining)} of {fmt(target)} left
-        </span>
-      </div>
-
-      {tooMany ? (
-        <div className="buy__err">
-          Only <b className="zs-num">{fmt(remaining)}</b> tickets remain.
+        <div className="buy__note">
+          {!buyable
+            ? `Buying a tracked presale runs the exchange in your browser — switch the app to chain mode (VITE_PRESALE_MODE=chain) to purchase this one.`
+            : selfServe
+              ? `Past 90% — your NIGHT→${meta.ticker} ZSwap executes immediately.`
+              : `Your NIGHT is committed as a shielded ZSwap and settles once the sale reaches 90%. If it never fills, it's refundable.`}
         </div>
-      ) : null}
-
-      <button
-        type="button"
-        className={`zs-btn zs-btn--block${canBuy ? " zs-btn--primary" : ""}`}
-        style={{ marginTop: 12 }}
-        onClick={() => void submit()}
-        disabled={!canBuy}
-      >
-        <Icon.shield /> {buyer.busy ? "Working…" : label}
-      </button>
-
-      {buyer.error ? <div className="buy__err" style={{ textAlign: "center" }}>{buyer.error}</div> : null}
-      {buyer.done && !buyer.error ? (
-        <div className="action-status action-status--ok" style={{ display: "block", textAlign: "center", marginTop: 8 }}>
-          {buyer.done}
-        </div>
-      ) : null}
-
-      <div className="buy__note">
-        {!buyable
-          ? `Buying a tracked presale runs the exchange in your browser — switch the app to chain mode (VITE_PRESALE_MODE=chain) to purchase this one.`
-          : selfServe
-            ? `Past 90% — your NIGHT→${meta.ticker} ZSwap executes immediately.`
-            : `Your NIGHT is committed as a shielded ZSwap and settles once the sale reaches 90%. If it never fills, it's refundable.`}
       </div>
+
+      {/* Raw chain details for everyone; the owner withdrawal only for the active sale. */}
+      <Advanced label="Sale settings" hint={isActive ? "operator" : "details"}>
+        <ChainDetails state={state} />
+        {isActive ? <WithdrawControl state={state} refresh={refresh} /> : null}
+      </Advanced>
+
+      {/* Operator simulation + the manual 90% batch — only meaningful for the active sale. */}
+      {isActive ? <OperatorTools state={state} refresh={refresh} /> : null}
     </section>
+  );
+}
+
+function Stat({ k, v }: { k: string; v: string }) {
+  return (
+    <div style={{ minWidth: 0 }}>
+      <div className="zs-tag statgrid__k">{k}</div>
+      <div className="zs-num statgrid__v">{v}</div>
+    </div>
   );
 }

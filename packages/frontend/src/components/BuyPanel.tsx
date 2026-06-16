@@ -112,7 +112,7 @@ export function BuyPanel({ state, refresh, buyer }: { state: HarnessState | null
 }
 
 // ── operator: seed simulated buyers, build offers, run the intermediary batch ─
-function OperatorTools({ state, refresh }: { state: HarnessState | null; refresh: () => void }) {
+export function OperatorTools({ state, refresh }: { state: HarnessState | null; refresh: () => void }) {
   const offers = state?.offers ?? [];
   const pending = offers.filter((o) => o.status === "pending" && o.kind === "exchange");
   const buyers = (state?.wallets ?? []).filter((w) => w.role === "buyer");

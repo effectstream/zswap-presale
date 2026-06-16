@@ -5,16 +5,18 @@ import { test, expect, type Page } from "@playwright/test";
  * the LIVE stack (`bun run dev`: midnight node/indexer/proof + the harness intermediary
  * on :3340 + the balancing-adapter batcher on :3334 + this dashboard on :10599).
  *
- *  1. Structure — fast, read-only (presale card, buy panel, status badge, logs drawer).
+ *  1. Structure — fast, read-only (the Explore detail/buy panel, status badge, logs drawer).
  *  2. Buyer path — prepurchase tickets → a committed holding appears.
  *  3. Operator lifecycle (released) — deploy + seed via the API, then drive the operator
- *     "Start 90% flow" (inside the buy panel's Advanced) to lock, and withdraw the vault
- *     (inside the presale card's Advanced).
+ *     "Start 90% flow" and withdraw the vault — both inside the Explore panel's Advanced
+ *     disclosures for the active contract.
  *  4. Locked (pump.fun) mode — withdraw stays disabled.
  *
- * Operator/test controls now live behind contextual "Advanced" disclosures, so the tests
- * expand the relevant section first. Stable selectors kept: the `.badge` status element
- * (Open/Locked), the "Start 90% flow" and "Withdraw vault" buttons, and "Connected".
+ * The single buyer-facing view is Explore (default tab): a presale list + one merged
+ * detail/prepurchase panel. Operator/test controls live behind contextual "Advanced"
+ * disclosures, so the tests expand the relevant section first. Stable selectors kept:
+ * the `.badge` status element (Open/Locked), the "Start 90% flow" and "Withdraw vault"
+ * buttons, and "Connected".
  */
 
 const HARNESS = "http://localhost:3340";
@@ -49,7 +51,7 @@ test.describe("Presale page — structure & data contract", () => {
   test("the header section tabs switch the main content", async ({ page }) => {
     await page.goto("/");
     await expect(page.getByText("Connected").first()).toBeVisible({ timeout: 20_000 });
-    // Presale (default) shows the buy panel.
+    // Explore (default) shows the merged detail/prepurchase panel with the buy field.
     await expect(page.getByLabel("Ticket quantity")).toBeVisible();
     // My Presales shows the holdings + the "Deploy a presale" creator card.
     await page.getByRole("tab", { name: "My Presales" }).click();
@@ -111,14 +113,14 @@ test.describe("Operator lifecycle (released → batch → lock → withdraw)", (
     await page.goto("/");
     await expect(page.getByText("Connected").first()).toBeVisible({ timeout: 20_000 });
 
-    // Operator tools (inside the buy panel's Advanced) → Start 90% flow.
+    // Operator tools (inside the Explore panel's Advanced) → Start 90% flow.
     await openAdvanced(page, "Operator tools");
     await expect(page.getByText(/2 pending/).first()).toBeVisible({ timeout: 30_000 });
     await page.getByRole("button", { name: "Start 90% flow" }).click();
     // 6 sold == target 6 → sale locks.
     await expect(page.locator(".badge").first()).toHaveText(/Locked/, { timeout: 220_000 });
 
-    // Sale settings (inside the presale card's Advanced) → Withdraw vault.
+    // Sale settings (inside the Explore panel's Advanced) → Withdraw vault.
     await openAdvanced(page, "Sale settings");
     const wbtn = page.getByRole("button", { name: /Withdraw vault/ });
     await expect(wbtn).toBeEnabled({ timeout: 30_000 });
