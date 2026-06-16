@@ -1,0 +1,79 @@
+// The buyer's persistent, browser-owned Midnight wallet.
+//
+// A single seed is generated once and kept in localStorage, so the same shielded
+// identity (and its TOKENX holdings) persists across purchases and reloads. The heavy
+// wallet facade is connected lazily and cached for the session. On undeployed the
+// operator funds this wallet's seed (POST /api/fund-seed); on real networks the buyer
+// funds it themselves via the public faucet (the Faucet tab).
+
+import type { ConnectedWallet, MidnightConfig } from "@midnight-preorder/engine/browser";
+
+const SEED_KEY = "zswap_presale_seed";
+
+let connected: ConnectedWallet | null = null;
+let connecting: Promise<ConnectedWallet> | null = null;
+
+export function getSeed(): string | null {
+  try {
+    return localStorage.getItem(SEED_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function saveSeed(seed: string): void {
+  try {
+    localStorage.setItem(SEED_KEY, seed);
+  } catch {
+    /* storage disabled — wallet still works for the session, just not persisted */
+  }
+}
+
+/** The connected wallet's address (coinPublicKey), or null until connected. */
+export function walletAddress(): string | null {
+  return connected?.shieldedAddress ?? null;
+}
+
+export function isConnected(): boolean {
+  return connected !== null;
+}
+
+/**
+ * Get the persistent wallet, connecting (and caching) it on first use. Reuses the
+ * stored seed, or generates + persists one the first time.
+ */
+export async function getWallet(cfg: MidnightConfig): Promise<ConnectedWallet> {
+  if (connected) return connected;
+  if (connecting) return connecting;
+  const { connectLocalWallet } = await import("@midnight-preorder/engine/browser");
+  const seed = getSeed() ?? undefined;
+  connecting = connectLocalWallet(cfg, { seed })
+    .then((w) => {
+      connected = w;
+      saveSeed(w.seed);
+      connecting = null;
+      return w;
+    })
+    .catch((e) => {
+      connecting = null;
+      throw e;
+    });
+  return connecting;
+}
+
+/** Read the persistent wallet's NIGHT + TOKENX(contract) holdings (connects if needed). */
+export async function readWalletHoldings(
+  cfg: MidnightConfig,
+  contractAddress: string,
+): Promise<{ night: bigint; tokens: bigint }> {
+  const { readHoldings } = await import("@midnight-preorder/engine/browser");
+  const wallet = await getWallet(cfg);
+  return readHoldings(wallet, contractAddress);
+}
+
+/** Holdings for a contract, fetching the network config itself. */
+export async function holdingsFor(contractAddress: string): Promise<{ night: bigint; tokens: bigint }> {
+  const { fetchMidnightConfig } = await import("@midnight-preorder/engine/browser");
+  const cfg = await fetchMidnightConfig(contractAddress);
+  return readWalletHoldings(cfg, contractAddress);
+}

@@ -9,7 +9,7 @@
 // to the harness API.
 
 import { api, subscribeEvents as harnessSubscribe } from "../api";
-import type { Campaign, CampaignStatus, HarnessState, NightMode, Wallet } from "../types";
+import type { Campaign, CampaignStatus, HarnessState, NightMode } from "../types";
 import type { PresaleClient } from "./PresaleClient";
 import { listCampaigns, trackContract } from "./syncApi";
 
@@ -60,18 +60,21 @@ async function getJson<T>(path: string, signal?: AbortSignal): Promise<T | null>
   return text ? (JSON.parse(text) as T) : null;
 }
 
-/** The real client-side NIGHT→TOKENX exchange: a fresh wallet (funded by the operator
-    for the dev stack) builds + proves + submits the segment-0 construction via the
-    balancer. Gate-free / post-90% (pre-90% needs the operator intermediary). */
+/** The real client-side NIGHT→TOKENX exchange: the buyer's PERSISTENT browser wallet
+    builds + proves + submits the segment-0 construction via the balancer. Gate-free /
+    post-90% (pre-90% needs the operator intermediary). On undeployed the operator funds
+    the persistent wallet's seed with the exact coin (dev faucet); on real networks the
+    buyer funds it via the public faucet. */
 async function clientExchange(totalToken: bigint, contractAddress?: string): Promise<{
   txHash: string;
   totalToken: string;
   totalNight: string;
-  walletId?: string;
   shieldedAddress?: string;
+  tokens?: string;
 }> {
-  const { fetchMidnightConfig, connectLocalWallet, readContractLedger, buildProveSubmitExchange, waitForExactNightCoin } =
+  const { fetchMidnightConfig, readContractLedger, buildProveSubmitExchange, waitForExactNightCoin, readHoldings } =
     await import("@midnight-preorder/engine/browser");
+  const { getWallet } = await import("./walletStore");
   // Target the selected contract (defaults to the boot contract when omitted) so a
   // buyer can purchase any tracked presale, not just the node's boot one.
   const cfg = await fetchMidnightConfig(contractAddress);
@@ -79,20 +82,37 @@ async function clientExchange(totalToken: bigint, contractAddress?: string): Pro
   const price = BigInt(ledger?.price ?? "0");
   const totalNight = price * totalToken;
 
-  // Operator-funded wallet seed for the dev stack (mainnet: the buyer brings their own).
-  const seedRes = await fetch("/api/buyer-seed", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ night: totalNight.toString() }),
-  });
-  if (!seedRes.ok) throw new Error(`buyer-seed ${seedRes.status}: ${(await seedRes.text()).slice(0, 200)}`);
-  const { seed, walletId } = (await seedRes.json()) as { seed: string; walletId?: string };
-  const wallet = await connectLocalWallet(cfg, { seed });
+  // The persistent browser wallet (same seed across buys; TOKENX accumulates in it).
+  const wallet = await getWallet(cfg);
+
+  // Dev faucet (undeployed): the operator funds the persistent wallet's seed with the
+  // exact NIGHT coin the segment-0 construction spends. On real networks the wallet is
+  // already funded (public faucet), so a failure here is non-fatal — try the buy anyway.
+  try {
+    const fundRes = await fetch("/api/fund-seed", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ seed: wallet.seed, night: totalNight.toString() }),
+    });
+    if (!fundRes.ok && cfg.networkId === "undeployed") {
+      throw new Error(`fund-seed ${fundRes.status}: ${(await fundRes.text()).slice(0, 200)}`);
+    }
+  } catch (e) {
+    if (cfg.networkId === "undeployed") throw e;
+    /* real network: rely on the buyer's own faucet-funded balance */
+  }
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   await waitForExactNightCoin((wallet as any).walletFacade, totalNight, 180_000);
 
   const res = await buildProveSubmitExchange(wallet, cfg, totalToken, totalNight);
-  return { ...res, walletId, shieldedAddress: wallet.shieldedAddress, totalToken: totalToken.toString(), totalNight: totalNight.toString() };
+  const held = await readHoldings(wallet, cfg.contractAddress).catch(() => ({ tokens: 0n }));
+  return {
+    ...res,
+    shieldedAddress: wallet.shieldedAddress,
+    totalToken: totalToken.toString(),
+    totalNight: totalNight.toString(),
+    tokens: held.tokens.toString(),
+  };
 }
 
 export const presaleClient: PresaleClient = {
@@ -108,30 +128,10 @@ export const presaleClient: PresaleClient = {
       // not a crash. (useHarnessState will still show "connected" via the fetch.)
       campaign = null;
     }
-    // Buyer holdings: the connected buyer wallet's LIVE on-chain balance. On the dev
-    // stack the wallet is operator-created (/api/buyer-seed) so we read its balance
-    // from the harness state; a production client would read the user's own connected
-    // wallet facade. useBuyer filters these by the wallet ids it remembers locally.
-    let wallets: Wallet[] = [];
-    try {
-      const res = await fetch("/api/state", { signal });
-      if (res.ok) {
-        const hs = (await res.json()) as { wallets?: Array<Record<string, unknown>> };
-        wallets = (Array.isArray(hs.wallets) ? hs.wallets : [])
-          .filter((w) => w.role === "buyer")
-          .map((w) => ({
-            id: String(w.id),
-            label: String(w.label ?? w.id),
-            role: "buyer" as const,
-            shieldedAddress: String(w.shieldedAddress ?? ""),
-            night: num(w.night),
-            tokens: num(w.tokens),
-          }));
-      }
-    } catch {
-      /* harness state unavailable — no holdings to show */
-    }
-    return { contractAddress, campaign, wallets, offers: [], exchanges: [], cancels: [], withdrawals: [] };
+    // Holdings are NOT in this snapshot — they're read per-contract from the buyer's
+    // persistent wallet (see useBuyer + walletStore.readWalletHoldings), since a buyer
+    // owns one wallet whose TOKENX balance is per-contract.
+    return { contractAddress, campaign, wallets: [], offers: [], exchanges: [], cancels: [], withdrawals: [] };
   },
 
   // Operator actions run on the harness, so surface ITS progress stream (deploy /

@@ -30,6 +30,8 @@ import {
   readOnChainCampaign,
   fundShielded,
   waitForShieldedAmount,
+  buildWallet,
+  stopWallet,
   NIGHT_COLOR,
 } from "./midnight.ts";
 import { buildState } from "./state.ts";
@@ -233,6 +235,41 @@ app.post("/api/fund-address", async (req, reply) => {
     send(reply, 200, { shieldedAddress, night });
   } catch (e) {
     handleError(reply, e, "fund-address");
+  }
+});
+
+// ────────────────────────────────────────────────────────────────────────────
+// POST /api/fund-seed {seed, night} — the undeployed dev faucet. The browser owns a
+// persistent seed; the operator derives its shielded address (from the seed) and
+// funds it with EXACTLY `night` NIGHT (one coin) so the buyer's in-browser exchange
+// has the exact coin to spend. Reuses the proven object-based funding path (a string
+// shielded address can't be funded — see /api/fund-address). On real networks buyers
+// fund their own wallet via the public faucet (the Faucet tab) instead.
+// ────────────────────────────────────────────────────────────────────────────
+app.post("/api/fund-seed", async (req, reply) => {
+  const body = (req.body as any) ?? {};
+  const seed = String(body.seed ?? "").trim();
+  const night = BigInt(body.night ?? 0);
+  if (!/^[0-9a-fA-F]{64}$/.test(seed)) return send(reply, 400, { error: "seed must be 64 hex chars" });
+  if (night <= 0n) return send(reply, 400, { error: "night must be > 0" });
+  try {
+    const result = await serialize(async () => {
+      const master = await getMaster();
+      // Derive the buyer's ShieldedAddress object from its seed (deterministic).
+      const buyer = await buildWallet(seed);
+      try {
+        await waitForShieldedAmount(master.handle.result.wallet, NIGHT_COLOR, night, 600_000, (bal) =>
+          emit("fund", `master NIGHT balance=${bal} (need >= ${night})`),
+        );
+        await fundShielded(master.handle.result, buyer.shieldedAddress, night, (m) => emit("fund", m));
+        return { shieldedAddress: buyer.shieldedAddressString, night };
+      } finally {
+        await stopWallet(buyer);
+      }
+    });
+    send(reply, 200, result);
+  } catch (e) {
+    handleError(reply, e, "fund-seed");
   }
 });
 

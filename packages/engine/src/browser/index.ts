@@ -18,3 +18,4 @@ export {
   type LedgerSummary,
 } from "./providers.ts";
 export { buildProveSubmitExchange, waitForExactNightCoin } from "./exchange.ts";
+export { readHoldings } from "./holdings.ts";

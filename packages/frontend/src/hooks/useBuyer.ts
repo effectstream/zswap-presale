@@ -56,6 +56,9 @@ export function useBuyer(state: HarnessState | null, refresh: () => void, target
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
+  // TOKENX held in the persistent wallet for the targeted contract (read from the
+  // wallet itself, not operator state). Set after a buy + on contract change.
+  const [heldTokens, setHeldTokens] = useState(0);
 
   useEffect(() => {
     try {
@@ -65,13 +68,31 @@ export function useBuyer(state: HarnessState | null, refresh: () => void, target
     }
   }, [ids]);
 
-  const idSet = new Set(ids);
-  const myWallets = (state?.wallets ?? []).filter((w) => idSet.has(w.id));
-  const myOffers = (state?.offers ?? []).filter((o) => idSet.has(o.walletId) && o.kind === "exchange");
-  const myPending = myOffers.filter((o) => o.status === "pending");
-  const heldTokens = myWallets.reduce((s, w) => s + w.tokens, 0);
-  const committedTokens = myPending.reduce((s, o) => s + o.tokens, 0);
-  const committedNight = myPending.reduce((s, o) => s + o.night, 0);
+  // Refresh holdings for the selected contract when the wallet is already connected
+  // (don't trigger a heavy connect just to peek — holdings appear after the first buy).
+  useEffect(() => {
+    if (!targetContract) return;
+    let cancelled = false;
+    void (async () => {
+      const { isConnected, holdingsFor } = await import("../client/walletStore");
+      if (!isConnected()) return;
+      try {
+        const h = await holdingsFor(targetContract);
+        if (!cancelled) setHeldTokens(Number(h.tokens));
+      } catch {
+        /* leave the last known value */
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [targetContract, done]);
+
+  // No pre-90% "commit" flow in chain-only — holdings settle immediately on buy.
+  const myWallets: Wallet[] = [];
+  const myPending: Offer[] = [];
+  const committedTokens = 0;
+  const committedNight = 0;
 
   const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -87,9 +108,9 @@ export function useBuyer(state: HarnessState | null, refresh: () => void, target
         // The connected wallet builds + proves + submits its own exchange (gate-free /
         // post-90%). Pre-90% gated sales aren't self-servable — the BuyBox disables the
         // button for those, so we only reach here when the sale accepts direct buys.
-        const r = (await client.buy(qty, targetContract)) as { txHash?: string; walletId?: string } | undefined;
-        // Remember the wallet so its on-chain holdings show.
-        if (r?.walletId) setIds((prev) => (prev.includes(r.walletId as string) ? prev : [...prev, r.walletId as string]));
+        const r = (await client.buy(qty, targetContract)) as { txHash?: string; tokens?: string } | undefined;
+        // The buy returns the persistent wallet's TOKENX balance for this contract.
+        if (r?.tokens !== undefined) setHeldTokens(Number(r.tokens));
         setDone(`Bought ${qty.toLocaleString()} ${ticker}${r?.txHash ? ` — tx ${r.txHash.slice(0, 10)}…` : ""}`);
         refresh();
       } catch (e) {
