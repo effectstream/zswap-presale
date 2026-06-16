@@ -25,3 +25,27 @@ export async function readHoldings(
   }
   return { night, tokens };
 }
+
+/** Read the wallet's NIGHT + its TOKENX balance for EACH given contract, in one state
+    read. Returns the NIGHT total and a {contractAddress → tokens} map (only > 0). */
+export async function readHoldingsAcross(
+  wallet: ConnectedWallet,
+  contractAddresses: string[],
+): Promise<{ night: bigint; tokens: Record<string, bigint> }> {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const facade = wallet.walletFacade as any;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const state = await firstValue<any>(facade.state());
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const coins: any[] = state?.shielded?.availableCoins ?? [];
+  let night = 0n;
+  for (const c of coins) if (c.coin.type === NIGHT_COLOR) night += c.coin.value as bigint;
+  const tokens: Record<string, bigint> = {};
+  for (const addr of contractAddresses) {
+    const color = tokenXColor(addr);
+    let sum = 0n;
+    for (const c of coins) if (c.coin.type === color) sum += c.coin.value as bigint;
+    if (sum > 0n) tokens[addr] = sum;
+  }
+  return { night, tokens };
+}

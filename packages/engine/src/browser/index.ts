@@ -18,4 +18,4 @@ export {
   type LedgerSummary,
 } from "./providers.ts";
 export { buildProveSubmitExchange } from "./exchange.ts";
-export { readHoldings } from "./holdings.ts";
+export { readHoldings, readHoldingsAcross } from "./holdings.ts";

@@ -100,6 +100,16 @@ export async function holdingsFor(contractAddress: string): Promise<{ night: big
   return readWalletHoldings(cfg, contractAddress);
 }
 
+/** The connected wallet's holdings across the given contracts (NIGHT + per-contract
+    TOKENX). Returns empty when no wallet is connected (never triggers a connect). */
+export async function myHoldings(
+  contractAddresses: string[],
+): Promise<{ night: bigint; tokens: Record<string, bigint> }> {
+  if (!connected) return { night: 0n, tokens: {} };
+  const { readHoldingsAcross } = await import("@midnight-preorder/engine/browser");
+  return readHoldingsAcross(connected, contractAddresses);
+}
+
 /** Dev faucet (undeployed): the operator funds the connected wallet's seed with
     `night` NIGHT. Requires a wallet (seed) to exist. */
 export async function faucetFund(night: bigint): Promise<void> {

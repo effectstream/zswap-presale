@@ -1,6 +1,5 @@
 import { useState } from "react";
 import { useHarnessState } from "./hooks/useHarnessState";
-import { useBuyer } from "./hooks/useBuyer";
 import { DeployPresale } from "./components/DeployPresale";
 import { ExplorePresales } from "./components/ExplorePresales";
 import { Faucet } from "./components/Faucet";
@@ -30,7 +29,6 @@ const SECTIONS: ReadonlyArray<readonly [Section, string]> = [
 export function App() {
   const { state, connected, error, loading, lastUpdated, refresh } = useHarnessState(3000);
   const { networkId } = useWallet();
-  const buyer = useBuyer(state, refresh);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [section, setSection] = useState<Section>("explore");
 
@@ -114,7 +112,7 @@ export function App() {
               <ExplorePresales globalState={state} refreshGlobal={refresh} />
             ) : section === "mine" ? (
               <div className="col-narrow">
-                <HoldingsPanel state={state} refresh={refresh} buyer={buyer} />
+                <HoldingsPanel />
                 <DeployPresale state={state} refresh={refresh} />
               </div>
             ) : section === "faucet" ? (
