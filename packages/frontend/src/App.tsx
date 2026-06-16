@@ -36,7 +36,7 @@ export function App() {
   const hero =
     section === "presale"
       ? {
-          t: hasCampaign ? `Prepurchase ${meta.name}` : "Midnight Presale",
+          t: hasCampaign ? `Prepurchase ${meta.name}` : "ZSwap Presale",
           s: hasCampaign ? `Commit NIGHT for shielded ${meta.ticker} — settles automatically at 90%.` : "No sale yet — deploy one from My Presales ▸ Deploy a presale.",
         }
       : section === "mine"
@@ -47,10 +47,10 @@ export function App() {
     <div className="app">
       <header className="appbar">
         <div className="appbar__inner">
-          <span className="brand" title="Midnight presale">
+          <span className="brand" title="ZSwap presale">
             <Mark size={26} />
             <span style={{ display: "flex", flexDirection: "column", lineHeight: 1, gap: 2 }}>
-              <span className="brand__eyebrow">midnight</span>
+              <span className="brand__eyebrow">zswap</span>
               <span className="zs-mark-word">pre<b>sale</b></span>
             </span>
           </span>
