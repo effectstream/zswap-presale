@@ -4,10 +4,8 @@
 // poller. Mirrors the frontend's `readContractLedger`
 // (packages/frontend/src/client/providers.ts): queryContractState → PreorderContract.ledger.
 
-import { setNetworkId } from "@midnight-ntwrk/midnight-js-network-id";
-import { indexerPublicDataProvider } from "@midnight-ntwrk/midnight-js-indexer-public-data-provider";
 import { midnightNetworkConfig } from "@effectstream/midnight-contracts/midnight-env";
-import * as PreorderContract from "@midnight-preorder/contract-preorder/contract";
+import { queryLedger } from "@midnight-preorder/engine/core";
 
 export interface CampaignFields {
   price: bigint;
@@ -23,15 +21,11 @@ export interface CampaignFields {
   tokenName: string;
 }
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-let provider: any = null;
-function getProvider() {
-  if (!provider) {
-    setNetworkId(midnightNetworkConfig.id as never);
-    provider = indexerPublicDataProvider(midnightNetworkConfig.indexer, midnightNetworkConfig.indexerWS);
-  }
-  return provider;
-}
+const indexerCfg = {
+  indexer: midnightNetworkConfig.indexer,
+  indexerWS: midnightNetworkConfig.indexerWS,
+  networkId: midnightNetworkConfig.id as string,
+};
 
 const big = (v: unknown): bigint => {
   try {
@@ -47,12 +41,11 @@ const big = (v: unknown): bigint => {
  */
 export async function readCampaignFor(address: string): Promise<CampaignFields | null> {
   try {
-    const state = await getProvider().queryContractState(address);
-    if (!state) return null;
+    // queryLedger returns the decoded ledger record, or null when the contract isn't
+    // deployed / doesn't decode to a presale ledger — that null IS the validation.
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const l = PreorderContract.ledger(state.data) as any;
-    // A non-presale contract won't expose these — treat as invalid.
-    if (l == null || l.price == null || l.targetTokens == null || l.tokensSold == null) return null;
+    const l = (await queryLedger(indexerCfg, address)) as any;
+    if (!l) return null;
     let vaultValue = 0n;
     try {
       vaultValue = big(l.nightVault?.value);

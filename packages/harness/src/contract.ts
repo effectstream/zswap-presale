@@ -13,17 +13,16 @@
  * (uncached) contract.
  */
 
-import { CompiledContract, MANAGED_DIR, PreorderContract, witnesses } from "./midnight.ts";
+import { compilePresaleContract } from "@midnight-preorder/engine/core";
+import { MANAGED_DIR, witnesses } from "./midnight.ts";
 
 let cachedDefault: any = null;
 
 /** Build a CompiledContract with the given witness map (defaults to the zero-secret map). */
 export function getCompiledContract(ws: any = witnesses): any {
   if (ws === witnesses && cachedDefault) return cachedDefault;
-  const contract = CompiledContract.make("contract-preorder", (PreorderContract as any).Contract).pipe(
-    CompiledContract.withWitnesses(ws as never),
-    CompiledContract.withCompiledFileAssets(MANAGED_DIR),
-  );
+  // Shared compile from the engine; on Node the ZK assets come from the managed/ dir.
+  const contract = compilePresaleContract(ws, MANAGED_DIR);
   if (ws === witnesses) cachedDefault = contract;
   return contract;
 }

@@ -22,6 +22,7 @@
     "@effectstream/utils": "0.100.17",
     "@midnight-preorder/database": "workspace:*",
     "@midnight-preorder/contract-preorder": "workspace:*",
+    "@midnight-preorder/engine": "workspace:*",
     "@midnight-ntwrk/compact-runtime": "0.15.0",
     "@midnight-ntwrk/compact-js": "2.5.0",
     "@midnight-ntwrk/ledger-v8": "8.0.3",
