@@ -23,7 +23,15 @@ import Fastify from "fastify";
 
 import { store } from "./store.ts";
 import { bus, emit } from "./events.ts";
-import { readContractAddress, bigintJson, decodeNodeRejection, readOnChainCampaign } from "./midnight.ts";
+import {
+  readContractAddress,
+  bigintJson,
+  decodeNodeRejection,
+  readOnChainCampaign,
+  fundShielded,
+  waitForShieldedAmount,
+  NIGHT_COLOR,
+} from "./midnight.ts";
 import { buildState } from "./state.ts";
 import {
   getMaster,
@@ -199,6 +207,55 @@ app.post("/api/wallets/batch", async (req, reply) => {
     });
   } catch (e) {
     handleError(reply, e, "wallets/batch");
+  }
+});
+
+// ────────────────────────────────────────────────────────────────────────────
+// POST /api/fund-address {shieldedAddress, night} — fund an ARBITRARY shielded
+// address from the master with one exact coin. Lets a real browser wallet (created
+// via @effectstream/wallets) acquire the exact NIGHT coin a client-side exchange
+// needs. (Operator/test convenience — on mainnet buyers already hold NIGHT.)
+// ────────────────────────────────────────────────────────────────────────────
+app.post("/api/fund-address", async (req, reply) => {
+  const body = (req.body as any) ?? {};
+  const shieldedAddress = String(body.shieldedAddress ?? "");
+  const night = BigInt(body.night ?? 0);
+  if (!shieldedAddress) return send(reply, 400, { error: "shieldedAddress required" });
+  if (night <= 0n) return send(reply, 400, { error: "night must be > 0" });
+  try {
+    await serialize(async () => {
+      const master = await getMaster();
+      await waitForShieldedAmount(master.handle.result.wallet, NIGHT_COLOR, night, 600_000, (bal) =>
+        emit("fund", `master NIGHT balance=${bal} (need >= ${night})`),
+      );
+      await fundShielded(master.handle.result, shieldedAddress, night, (m) => emit("fund", m));
+    });
+    send(reply, 200, { shieldedAddress, night });
+  } catch (e) {
+    handleError(reply, e, "fund-address");
+  }
+});
+
+// ────────────────────────────────────────────────────────────────────────────
+// POST /api/buyer-seed {night} — create + fund a buyer wallet, return its SEED so a
+// real browser wallet (@effectstream/wallets MidnightLocal) can adopt the same
+// funded identity. Sidesteps shielded-address serialization (the SDK funds to an
+// address OBJECT, not a string). Operator/test convenience — on mainnet buyers
+// already hold NIGHT and bring their own wallet.
+// ────────────────────────────────────────────────────────────────────────────
+app.post("/api/buyer-seed", async (req, reply) => {
+  const body = (req.body as any) ?? {};
+  const night = BigInt(body.night ?? 0);
+  if (night <= 0n) return send(reply, 400, { error: "night must be > 0" });
+  try {
+    const result = await serialize(async () => {
+      const [rec] = await createBuyers(1, "browser-buyer");
+      await fundBuyer(rec, night);
+      return { seed: rec.seed, walletId: rec.id, shieldedAddress: rec.shieldedAddress, night };
+    });
+    send(reply, 200, result);
+  } catch (e) {
+    handleError(reply, e, "buyer-seed");
   }
 });
 

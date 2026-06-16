@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, ApiError } from "../api";
+import { ApiError } from "../api";
+import { usePresaleClient } from "../client/context";
 import type { HarnessState } from "../types";
 
 export interface UseHarnessState {
@@ -23,6 +24,7 @@ export interface UseHarnessState {
  * show a "harness not connected" banner without crashing.
  */
 export function useHarnessState(intervalMs = 3000): UseHarnessState {
+  const client = usePresaleClient();
   const [state, setState] = useState<HarnessState | null>(null);
   const [connected, setConnected] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -44,7 +46,7 @@ export function useHarnessState(intervalMs = 3000): UseHarnessState {
       if (inFlight.current) return;
       inFlight.current = true;
       try {
-        const next = await api.getState(controller.signal);
+        const next = await client.getState(controller.signal);
         if (cancelled) return;
         setState(next);
         setConnected(true);
@@ -70,7 +72,7 @@ export function useHarnessState(intervalMs = 3000): UseHarnessState {
       controller.abort();
       clearInterval(handle);
     };
-  }, [intervalMs, nonce]);
+  }, [intervalMs, nonce, client]);
 
   return { state, connected, error, loading, lastUpdated, refresh };
 }

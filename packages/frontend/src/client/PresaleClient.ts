@@ -1,0 +1,67 @@
+// The seam between the UI and the presale backend.
+//
+// Today the only implementation is `HarnessClient` (POSTs to the test harness on
+// :3340, all server-side). A future `ChainClient` will back the same interface with
+// a real wallet (dapp-connector-api) + client-side build/prove + the operator
+// intermediary. The UI talks ONLY to this interface (via `usePresaleClient()`), so
+// swapping implementations is a provider change, not a component rewrite.
+
+import type {
+  CancelResult,
+  CreateWalletBody,
+  DeployBody,
+  DeployResult,
+  ExchangeResult,
+  FundWalletBody,
+  HarnessState,
+  OffersBuildBody,
+  OffersBuildResult,
+  ProgressEvent,
+  WalletsBatchBody,
+  WalletsBatchResult,
+  WithdrawResult,
+} from "../types";
+
+export type PresaleMode = "harness" | "chain";
+
+export interface PresaleClient {
+  /** Which backend this client talks to (drives demo-mode affordances + diagnostics). */
+  readonly mode: PresaleMode;
+
+  // ── reads ──────────────────────────────────────────────────────────────────
+  /** Full lifecycle snapshot (campaign + wallets + offers + history). Polled. */
+  getState(signal?: AbortSignal): Promise<HarnessState>;
+  /** Subscribe to a progress stream; returns an unsubscribe fn. */
+  subscribeEvents(onEvent: (e: ProgressEvent) => void, onError?: (e: Event) => void): () => void;
+
+  // ── buyer actions ────────────────────────────────────────────────────────────
+  /** Build NIGHT→TOKENX offers (pre-90% they wait for the intermediary batch). */
+  buildOffers(body?: OffersBuildBody): Promise<OffersBuildResult>;
+  /** Execute pending exchange offers (intermediary batch, or post-90% self-serve). */
+  exchange(walletIds?: string[]): Promise<ExchangeResult>;
+  /** Return TOKENX → NIGHT refund (sale must be open). */
+  cancel(walletIds?: string[]): Promise<CancelResult>;
+
+  // ── operator / simulation actions ───────────────────────────────────────────
+  /** Deploy (or re-deploy) the presale contract. */
+  deploy(body: DeployBody): Promise<DeployResult>;
+  /** Owner drains the vault (released mode, after lock). */
+  withdraw(): Promise<WithdrawResult>;
+  /** Test-harness only: create + fund simulated buyers. Optional — unsupported by a real wallet client. */
+  walletsBatch?(body: WalletsBatchBody): Promise<WalletsBatchResult>;
+  /** Test-harness only: create one wallet. Optional. */
+  createWallet?(body?: CreateWalletBody): Promise<unknown>;
+  /** Test-harness only: top a wallet up with NIGHT. Optional. */
+  fundWallet?(id: string, body: FundWalletBody): Promise<unknown>;
+
+  /** Chain mode only: bring up a real Midnight wallet (lazy-loads the heavy SDK). */
+  connectWallet?(opts?: { seed?: string }): Promise<unknown>;
+  /** Chain mode only: read + decode the contract ledger directly via the browser SDK. */
+  readChainLedger?(): Promise<unknown>;
+  /** Chain mode only: connect a wallet + join the deployed contract (findDeployedContract). */
+  joinContract?(opts?: { seed?: string }): Promise<unknown>;
+  /** Chain mode only: signal test for a client-side callTx.exchange. */
+  tryExchange?(opts?: { seed?: string; totalToken?: number }): Promise<unknown>;
+  /** Chain mode: buyer purchase — build + prove + submit a client-side exchange of `qty`. */
+  buy?(qty: number): Promise<unknown>;
+}
