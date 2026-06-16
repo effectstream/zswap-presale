@@ -61,6 +61,21 @@ import { ApiPromise, WsProvider } from "@polkadot/api";
 
 import { PreorderContract, witnesses } from "@midnight-preorder/contract-preorder";
 
+// Node engine — wallet build + provider stack + submission now live in the shared
+// engine (used by the operator service AND the browser-equivalent via engine/core).
+// Re-exported so existing harness imports (`from "./midnight.ts"`) keep working.
+import {
+  buildWallet,
+  stopWallet,
+  buildProviders,
+  submitToNode,
+  submitViaBalancer,
+  cpkBytes,
+  type ManagedWallet,
+} from "@midnight-preorder/engine/node";
+export { buildWallet, stopWallet, buildProviders, submitToNode, submitViaBalancer, cpkBytes };
+export type { ManagedWallet };
+
 // ────────────────────────────────────────────────────────────────────────────
 // Constants (mirrors gate.ts)
 // ────────────────────────────────────────────────────────────────────────────
@@ -337,67 +352,8 @@ export async function readOnChainCampaign(
  * The facade's `coinPublicKey` is a 64-char HEX STRING (gate.ts: "CoinPublicKey (hex)"),
  * so decode it to 32 bytes. (Tolerate a raw Uint8Array too, just in case.)
  */
-export function cpkBytes(handle: ManagedWallet): Uint8Array {
-  const cpk: any = handle.coinPublicKey;
-  if (cpk instanceof Uint8Array) return Uint8Array.from(cpk);
-  if (typeof cpk === "string") {
-    const hex = cpk.replace(/^0x/, "");
-    const pairs = hex.match(/.{1,2}/g) ?? [];
-    const bytes = Uint8Array.from(pairs.map((h) => parseInt(h, 16)));
-    if (bytes.length !== 32) throw new Error(`cpkBytes: expected 32 bytes from coinPublicKey, got ${bytes.length}`);
-    return bytes;
-  }
-  throw new Error(`cpkBytes: unexpected coinPublicKey form: ${typeof cpk}`);
-}
-
-// ────────────────────────────────────────────────────────────────────────────
-// Wallet construction
-// ────────────────────────────────────────────────────────────────────────────
-
-export interface ManagedWallet {
-  result: WalletResult;
-  shieldedAddress: any; // ShieldedAddress (receiver for funding)
-  shieldedAddressString: string;
-  coinPublicKey: any; // CoinPublicKey
-  encryptionPublicKey: any; // EncPublicKey
-}
-
-export async function buildWallet(seed: string): Promise<ManagedWallet> {
-  const result = await buildWalletFacade(networkUrls, seed, "undeployed" as NetworkId);
-  const shielded = await getInitialShieldedState(result.wallet.shielded);
-  return {
-    result,
-    shieldedAddress: shielded.address,
-    shieldedAddressString: shielded.address.coinPublicKeyString(),
-    coinPublicKey: result.zswapSecretKeys.coinPublicKey,
-    encryptionPublicKey: result.zswapSecretKeys.encryptionPublicKey,
-  };
-}
-
-/** Build provider bundle for a wallet (prove/balance/submit/read). Mirrors gate.ts [1/8]. */
-export function buildProviders(wallet: WalletResult): any {
-  return configureMidnightNodeProviders(
-    wallet.wallet,
-    wallet.zswapSecretKeys,
-    wallet.walletZswapSecretKeys,
-    wallet.dustSecretKey,
-    wallet.walletDustSecretKey,
-    networkUrls,
-    PRIVATE_STATE_STORE,
-    MANAGED_DIR,
-    wallet.unshieldedKeystore,
-  );
-}
-
-export async function stopWallet(w: ManagedWallet | WalletResult | null): Promise<void> {
-  if (!w) return;
-  const wallet = (w as ManagedWallet).result?.wallet ?? (w as WalletResult).wallet;
-  try {
-    await wallet?.stop();
-  } catch {
-    /* ignore stop errors */
-  }
-}
+// cpkBytes, ManagedWallet, buildWallet, buildProviders, stopWallet now live in
+// @midnight-preorder/engine/node (imported + re-exported at the top of this file).
 
 // ────────────────────────────────────────────────────────────────────────────
 // Funding (verbatim from gate.ts [3/8], with retry)
@@ -766,105 +722,8 @@ export async function bootstrapFunderDust(
  * extrinsic so a rejection surfaces the node's ACTUAL reason (the facade wrappers
  * strip it). Returns the in-block (or finalized) block hash.
  */
-export async function submitToNode(finalized: any): Promise<string> {
-  const nodeWsUrl = networkUrls.node.replace(/^http/, "ws");
-  const api = await ApiPromise.create({ provider: new WsProvider(nodeWsUrl), noInitWarn: true });
-  const txHex =
-    "0x" + Array.from(finalized.serialize() as Uint8Array, (b: number) => b.toString(16).padStart(2, "0")).join("");
-  try {
-    return await new Promise<string>((resolve, reject) => {
-      let unsub: (() => void) | undefined;
-      (api.tx as any).midnight
-        .sendMnTransaction(txHex)
-        .send((result: any) => {
-          try {
-            const status = result?.status;
-            if (result?.dispatchError) {
-              let reason = result.dispatchError.toString();
-              try {
-                if (result.dispatchError.isModule) {
-                  const meta = api.registry.findMetaError(result.dispatchError.asModule);
-                  reason = `${meta.section}.${meta.name}: ${(meta.docs ?? []).join(" ")}`;
-                }
-              } catch {
-                /* keep raw reason */
-              }
-              if (unsub) unsub();
-              reject(new Error(`node dispatchError: ${reason}`));
-              return;
-            }
-            if (status?.isInBlock) {
-              if (unsub) unsub();
-              resolve(status.asInBlock.toHex());
-            } else if (status?.isFinalized) {
-              if (unsub) unsub();
-              resolve(status.asFinalized.toHex());
-            } else if (status?.isDropped || status?.isInvalid || status?.isUsurped) {
-              if (unsub) unsub();
-              reject(new Error(`node rejected tx: status=${status.type}`));
-            }
-          } catch (cbErr) {
-            reject(cbErr instanceof Error ? cbErr : new Error(String(cbErr)));
-          }
-        })
-        .then((u: () => void) => {
-          unsub = u;
-        })
-        .catch((sendErr: unknown) => {
-          const msg = sendErr instanceof Error ? sendErr.message : String(sendErr);
-          const data = (sendErr as any)?.data ? ` | data: ${(sendErr as any).data}` : "";
-          reject(new Error(`node submission rejected: ${msg}${data}`));
-        });
-    });
-  } finally {
-    await api.disconnect().catch(() => {});
-  }
-}
-
-/** URL of the operator's balancing-adapter batcher (the second batcher; pays DUST + submits). */
-export const BALANCER_URL = process.env.BALANCER_URL ?? "http://localhost:3334";
-
-/**
- * Submit a PROVEN, pre-binding ("unbound") merged tx via the balancing-adapter
- * batcher. The two-batcher split: THIS harness is the intermediary — it builds +
- * proves the merged exchange/cancel/withdraw tx; the balancer (a separate
- * MidnightBalancingAdapter process) then adds DUST fees from its OWN wallet
- * (the operator supplies no NIGHT) and submits. Returns the submitted tx hash.
- *
- * Hands the proven tx to POST /send-input as {tx: hex, txStage: "unbound"};
- * confirmationLevel "wait-receipt" makes the call return once it's on-chain.
- */
-export async function submitViaBalancer(provenTx: any, timeoutMs = 600_000): Promise<string> {
-  const hex =
-    "0x" + Array.from(provenTx.serialize() as Uint8Array, (b: number) => b.toString(16).padStart(2, "0")).join("");
-  const body = {
-    data: {
-      address: "operator",
-      addressType: 0,
-      input: JSON.stringify({ tx: hex, txStage: "unbound" }),
-      timestamp: new Date().toISOString(),
-      target: "midnight-balancer",
-    },
-    confirmationLevel: "wait-receipt",
-    timeoutMs,
-  };
-  const res = await fetch(`${BALANCER_URL}/send-input`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-    signal: AbortSignal.timeout(timeoutMs + 30_000),
-  });
-  const text = await res.text();
-  if (!res.ok) throw new Error(`balancer /send-input ${res.status}: ${text.slice(0, 400)}`);
-  let out: any;
-  try {
-    out = JSON.parse(text);
-  } catch {
-    throw new Error(`balancer returned non-JSON: ${text.slice(0, 200)}`);
-  }
-  if (!out.success) throw new Error(`balancer reported failure: ${text.slice(0, 400)}`);
-  return out.transactionHash ?? "(submitted via balancer)";
-}
+// submitToNode + submitViaBalancer now live in @midnight-preorder/engine/node
+// (imported + re-exported at the top of this file).
 
 // ────────────────────────────────────────────────────────────────────────────
 // Re-exports the modules need
