@@ -99,3 +99,16 @@ export async function holdingsFor(contractAddress: string): Promise<{ night: big
   const cfg = await fetchMidnightConfig(contractAddress);
   return readWalletHoldings(cfg, contractAddress);
 }
+
+/** Dev faucet (undeployed): the operator funds the connected wallet's seed with
+    `night` NIGHT. Requires a wallet (seed) to exist. */
+export async function faucetFund(night: bigint): Promise<void> {
+  const seed = getSeed();
+  if (!seed) throw new Error("connect a wallet first");
+  const res = await fetch("/api/fund-seed", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ seed, night: night.toString() }),
+  });
+  if (!res.ok) throw new Error(`faucet ${res.status}: ${(await res.text()).slice(0, 200)}`);
+}

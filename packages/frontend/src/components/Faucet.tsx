@@ -1,38 +1,51 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
+import { useWallet } from "../client/WalletContext";
+import { faucetFund, holdingsFor } from "../client/walletStore";
 import { Icon } from "./icons";
+import { Mono, fmt, shortHash } from "./primitives";
 
-// Public Midnight faucets for the test networks. On the local `undeployed` network
-// there's no public faucet — the operator service funds buyers' purchases directly.
-const FAUCETS: ReadonlyArray<{ id: string; label: string; url: string }> = [
-  { id: "preprod", label: "Pre-prod", url: "https://faucet.preprod.midnight.network/" },
-  { id: "preview", label: "Preview", url: "https://faucet.preview.midnight.network/" },
-];
+// Public Midnight faucets for the test networks (keyed by networkId).
+const PUBLIC_FAUCETS: Record<string, { label: string; url: string }> = {
+  preprod: { label: "Pre-prod", url: "https://faucet.preprod.midnight.network/" },
+  preview: { label: "Preview", url: "https://faucet.preview.midnight.network/" },
+};
+
+const FAUCET_NIGHT = 1000n;
 
 /**
- * Faucet section — where buyers get NIGHT to spend. The affordance depends on the
- * network the sync-node is on (read from /sync/api/midnight/config):
- *   - undeployed (local dev): purchases are auto-funded by the operator faucet.
- *   - preprod / preview / other: link out to the public Midnight faucet.
+ * Faucet section — where buyers get NIGHT, shown per network:
+ *   - undeployed: a working dev faucet (the operator funds the connected wallet).
+ *   - preprod / preview: a link to the matching public Midnight faucet.
+ *   - mainnet: nothing (the header tab is hidden too).
  */
 export function Faucet() {
-  const [networkId, setNetworkId] = useState<string | null>(null);
+  const w = useWallet();
+  const net = w.networkId;
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
 
-  useEffect(() => {
-    let cancelled = false;
-    fetch("/sync/api/midnight/config", { headers: { Accept: "application/json" } })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((c) => {
-        if (!cancelled && c) setNetworkId(String(c.networkId ?? ""));
-      })
-      .catch(() => {
-        /* config unavailable — fall back to showing all faucets */
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+  async function fund() {
+    setBusy(true);
+    setErr(null);
+    setMsg(null);
+    try {
+      await faucetFund(FAUCET_NIGHT);
+      setMsg(`Sent ${fmt(Number(FAUCET_NIGHT))} NIGHT — syncing to your wallet…`);
+      // best-effort balance read once it lands
+      setTimeout(() => {
+        holdingsFor("")
+          .then((h) => setMsg(`Funded — wallet balance ~${fmt(Number(h.night))} NIGHT`))
+          .catch(() => {});
+      }, 6000);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
 
-  const isUndeployed = networkId === "undeployed";
+  const connected = w.status === "connected" && !!w.address;
 
   return (
     <section className="zs-card pcard">
@@ -41,38 +54,55 @@ export function Faucet() {
         <span className="pcard__name" style={{ fontSize: 17 }}>Get NIGHT</span>
       </div>
       <p className="pcard__desc" style={{ margin: "6px 0 14px" }}>
-        Buying a presale spends shielded <b>NIGHT</b>. How you top up depends on the network
-        {networkId ? <> — this node is on <b>{networkId}</b>.</> : "."}
+        Buying a presale spends shielded <b>NIGHT</b>
+        {net ? <> — this node is on <b>{net}</b>.</> : "."}
       </p>
 
-      {isUndeployed ? (
-        <div className="note" style={{ lineHeight: 1.5 }}>
-          On the local <b>undeployed</b> dev network there's no public faucet — each purchase is
-          <b> auto-funded by the operator faucet</b>, so you can buy a gate-free or post-90% sale
-          directly from the Explore tab. No action needed here.
+      {/* The wallet to fund */}
+      {connected ? (
+        <div className="diag" style={{ marginBottom: 14 }}>
+          <div className="diag__row">
+            <span className="diag__label">Your wallet</span>
+            <Mono title={w.address ?? undefined}>{shortHash(w.address, 12, 6)}</Mono>
+          </div>
         </div>
       ) : (
+        <div className="note" style={{ marginBottom: 14 }}>
+          Connect a wallet first (top-right) — that's the address you'll fund.
+        </div>
+      )}
+
+      {net === "undeployed" ? (
         <>
-          <div className="zs-field-label" style={{ marginBottom: 8 }}>Public Midnight faucets</div>
+          <div className="zs-field-label" style={{ marginBottom: 8 }}>Dev faucet</div>
           <div className="form__actions">
-            {FAUCETS.map((f) => (
-              <a
-                key={f.id}
-                className={`zs-btn zs-btn--sm${networkId === f.id ? " zs-btn--primary" : ""}`}
-                href={f.url}
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                {f.label} faucet ↗
-              </a>
-            ))}
+            <button type="button" className="zs-btn zs-btn--primary zs-btn--sm" onClick={() => void fund()} disabled={busy || !connected}>
+              {busy ? "Funding…" : `Fund my wallet · ${fmt(Number(FAUCET_NIGHT))} NIGHT`}
+            </button>
           </div>
-          <p className="note" style={{ marginTop: 12 }}>
-            Open the faucet for your network, request NIGHT to your Midnight wallet address, then
-            come back and buy from the Explore tab.
+          <p className="note" style={{ marginTop: 10 }}>
+            On the local <b>undeployed</b> network the operator funds your wallet directly. (Buys also
+            auto-fund the exact NIGHT they need, so you can purchase a gate-free / post-90% sale right away.)
           </p>
         </>
+      ) : net && PUBLIC_FAUCETS[net] ? (
+        <>
+          <div className="zs-field-label" style={{ marginBottom: 8 }}>{PUBLIC_FAUCETS[net].label} faucet</div>
+          <div className="form__actions">
+            <a className="zs-btn zs-btn--primary zs-btn--sm" href={PUBLIC_FAUCETS[net].url} target="_blank" rel="noopener noreferrer">
+              Open {PUBLIC_FAUCETS[net].label} faucet ↗
+            </a>
+          </div>
+          <p className="note" style={{ marginTop: 10 }}>
+            Request NIGHT to your wallet address{connected ? " (above)" : ""}, then come back and buy from the Explore tab.
+          </p>
+        </>
+      ) : (
+        <p className="note">No faucet for this network.</p>
       )}
+
+      {msg ? <div className="action-status action-status--ok" style={{ marginTop: 10 }}>{msg}</div> : null}
+      {err ? <div className="buy__err" style={{ marginTop: 10 }}>{err}</div> : null}
     </section>
   );
 }

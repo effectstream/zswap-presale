@@ -10,6 +10,7 @@ import { LogDrawer } from "./components/LogDrawer";
 import { Mark, Icon } from "./components/icons";
 import { ConnIndicator } from "./components/primitives";
 import { WalletButton } from "./components/WalletButton";
+import { useWallet } from "./client/WalletContext";
 
 type Section = "explore" | "mine" | "faucet" | "how";
 const SECTIONS: ReadonlyArray<readonly [Section, string]> = [
@@ -28,13 +29,17 @@ const SECTIONS: ReadonlyArray<readonly [Section, string]> = [
  */
 export function App() {
   const { state, connected, error, loading, lastUpdated, refresh } = useHarnessState(3000);
+  const { networkId } = useWallet();
   const buyer = useBuyer(state, refresh);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [section, setSection] = useState<Section>("explore");
 
+  // No faucet on mainnet — you don't faucet real funds.
+  const sections = SECTIONS.filter(([id]) => !(id === "faucet" && networkId === "mainnet"));
+
   const hero =
     section === "explore"
-      ? { t: "Explore presales", s: "Browse and buy any presale this node tracks — or paste a contract address to track a new one." }
+      ? { t: "Explore presales", s: "Browse and buy any presale this node tracks. New sales appear automatically when deployed." }
       : section === "mine"
         ? { t: "My Presales", s: "Your holdings and refunds — or deploy a new presale." }
         : section === "faucet"
@@ -54,7 +59,7 @@ export function App() {
           </span>
 
           <nav className="sectionnav" role="tablist" aria-label="Sections">
-            {SECTIONS.map(([id, label]) => (
+            {sections.map(([id, label]) => (
               <button
                 key={id}
                 type="button"

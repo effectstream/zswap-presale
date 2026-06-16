@@ -31,10 +31,8 @@ export function ExplorePresales({
   const [campaigns, setCampaigns] = useState<TrackedCampaign[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const [listErr, setListErr] = useState<string | null>(null);
-  const [nonce, setNonce] = useState(0);
-  const reload = () => setNonce((n) => n + 1);
 
-  // Poll the registry so newly-tracked contracts (and their live progress) appear.
+  // Poll the registry so newly-deployed contracts (auto-tracked on deploy) appear.
   useEffect(() => {
     let cancelled = false;
     const controller = new AbortController();
@@ -55,7 +53,7 @@ export function ExplorePresales({
       controller.abort();
       clearInterval(handle);
     };
-  }, [client, nonce]);
+  }, [client]);
 
   const activeAddr = globalState?.contractAddress ?? null;
 
@@ -101,19 +99,13 @@ export function ExplorePresales({
   return (
     <div className="explore">
       <aside className="explore__list">
-        <TrackForm
-          onTracked={(c) => {
-            setSelected(c.contractAddress);
-            reload();
-          }}
-        />
         <div className="explore__listhead">
           <span className="zs-field-label">Presales</span>
           <span className="zs-num explore__count">{merged.length}</span>
         </div>
         {listErr ? <p className="note explore__err">Couldn’t load presales: {listErr}</p> : null}
         {merged.length === 0 && !listErr ? (
-          <p className="note">No presales tracked yet — paste a contract address above.</p>
+          <p className="note">No presales yet — deploy one from My Presales ▸ Deploy a presale.</p>
         ) : null}
         <ul className="explore__items">
           {merged.map((c) => (
@@ -144,62 +136,6 @@ export function ExplorePresales({
         )}
       </section>
     </div>
-  );
-}
-
-// ── track-a-presale form ──────────────────────────────────────────────────────
-function TrackForm({ onTracked }: { onTracked: (c: TrackedCampaign) => void }) {
-  const client = usePresaleClient();
-  const [addr, setAddr] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
-  const [ok, setOk] = useState<string | null>(null);
-
-  async function submit(e: React.FormEvent) {
-    e.preventDefault();
-    const a = addr.trim();
-    if (!a || busy) return;
-    setBusy(true);
-    setErr(null);
-    setOk(null);
-    try {
-      const c = await client.trackContract(a);
-      setAddr("");
-      setOk(`Tracking ${c.tokenName || shortHash(c.contractAddress)}`);
-      onTracked(c);
-    } catch (e) {
-      setErr(msg(e));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <form className="explore__track" onSubmit={submit}>
-      <label className="zs-field-label" htmlFor="track-addr">
-        Track a presale
-      </label>
-      <div className="explore__trackrow">
-        <input
-          id="track-addr"
-          className="zs-input"
-          value={addr}
-          onChange={(e) => {
-            setAddr(e.target.value.trim());
-            setErr(null);
-            setOk(null);
-          }}
-          placeholder="Paste a contract address"
-          spellCheck={false}
-          autoComplete="off"
-        />
-        <button type="submit" className="zs-btn zs-btn--sm" disabled={!addr.trim() || busy}>
-          {busy ? "Checking…" : "Track"}
-        </button>
-      </div>
-      {err ? <div className="buy__err">{err}</div> : null}
-      {ok && !err ? <div className="action-status action-status--ok">{ok}</div> : null}
-    </form>
   );
 }
 
