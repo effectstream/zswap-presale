@@ -38,6 +38,28 @@ export function isConnected(): boolean {
   return connected !== null;
 }
 
+/** Drop the cached session connection. `forget` also clears the persisted seed (a
+    fresh identity will be generated on the next connect). */
+export function disconnect(opts: { forget?: boolean } = {}): void {
+  if (connected) {
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      (connected.walletFacade as any)?.stop?.();
+    } catch {
+      /* ignore */
+    }
+  }
+  connected = null;
+  connecting = null;
+  if (opts.forget) {
+    try {
+      localStorage.removeItem(SEED_KEY);
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
 /**
  * Get the persistent wallet, connecting (and caching) it on first use. Reuses the
  * stored seed, or generates + persists one the first time.

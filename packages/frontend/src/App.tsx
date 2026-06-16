@@ -9,6 +9,7 @@ import { HowItWorks } from "./components/HowItWorks";
 import { LogDrawer } from "./components/LogDrawer";
 import { Mark, Icon } from "./components/icons";
 import { ConnIndicator } from "./components/primitives";
+import { WalletButton } from "./components/WalletButton";
 
 type Section = "explore" | "mine" | "faucet" | "how";
 const SECTIONS: ReadonlyArray<readonly [Section, string]> = [
@@ -69,6 +70,7 @@ export function App() {
 
           <span className="appbar__spacer" />
           <ConnIndicator connected={connected} loading={loading} lastUpdated={lastUpdated} />
+          <WalletButton />
           <button type="button" className="zs-btn zs-btn--ghost drawer-toggle" onClick={() => setDrawerOpen(true)} title="Live activity & diagnostics">
             <Icon.list /> Logs
           </button>
@@ -77,13 +79,13 @@ export function App() {
 
       {!connected ? (
         <div className="banner" role="alert">
-          <strong>Harness not connected.</strong>{" "}
+          <strong>Backend not connected.</strong>{" "}
           {loading ? (
-            "Connecting to the harness on /api…"
+            "Connecting to the presale services…"
           ) : (
             <>
-              Could not reach the harness at <code>/api</code> (proxied to <code>http://127.0.0.1:3340</code>). Start it and
-              this page reconnects automatically.
+              Could not reach the presale backend (the sync-node at <code>/sync</code> + operator at <code>/api</code>).
+              Start the stack and this page reconnects automatically.
               {error ? <span className="banner__detail"> {error}</span> : null}
             </>
           )}
@@ -122,7 +124,7 @@ export function App() {
           </>
         ) : (
           <p className="note" style={{ textAlign: "center", padding: "80px 0" }}>
-            {connected || loading ? "Loading the presale…" : "Waiting for the harness…"}
+            {connected || loading ? "Loading the presale…" : "Waiting for the backend…"}
           </p>
         )}
       </main>
