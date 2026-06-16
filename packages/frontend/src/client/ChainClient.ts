@@ -1,13 +1,15 @@
-// The real, chain-backed PresaleClient (read path). It reads campaign state from
-// the sync-node / indexer (packages/node, proxied at /sync) instead of the harness's
-// in-memory bookkeeping — so the page reflects true on-chain state.
-//
-// Phase 2 = reads only. The buyer/operator WRITE path (build + prove an offer with a
-// real wallet, route through the operator intermediary/balancer) arrives in later
-// phases; until then those methods reject with a clear message and the buy flow is
-// gated by `useBuyer` (which checks for `walletsBatch`, absent here).
+// The real, chain-backed PresaleClient. BUYER actions are client-side + on-chain:
+//   - getState reads the campaign from the sync-node/indexer (/sync) + the connected
+//     buyer wallet's live balance;
+//   - buy builds + proves + submits the exchange in the browser (gate-free / post-90%).
+// OPERATOR actions (deploy, seed, the manual "Start 90% flow" batch, withdraw, cancel)
+// are driven by the HARNESS — the operator *is* the harness/intermediary until the
+// zswap state-machine service (valid-zswap ingestion + auto-trigger) is built. So the
+// 90% trigger stays a manual operator button, and it works in chain mode by delegating
+// to the harness API.
 
-import type { Campaign, CampaignStatus, HarnessState, NightMode, ProgressEvent, Wallet } from "../types";
+import { api, subscribeEvents as harnessSubscribe } from "../api";
+import type { Campaign, CampaignStatus, HarnessState, NightMode, Wallet } from "../types";
 import type { PresaleClient } from "./PresaleClient";
 
 const SYNC_BASE = "/sync";
@@ -55,11 +57,6 @@ async function getJson<T>(path: string, signal?: AbortSignal): Promise<T | null>
   if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
   const text = await res.text();
   return text ? (JSON.parse(text) as T) : null;
-}
-
-function notYet(action: string): () => Promise<never> {
-  return () =>
-    Promise.reject(new Error(`${action} isn't available in chain mode yet — wallet integration lands in a later phase.`));
 }
 
 /** The real client-side NIGHT→TOKENX exchange: a fresh wallet (funded by the operator
@@ -137,23 +134,9 @@ export const chainClient: PresaleClient = {
     return { contractAddress, campaign, wallets, offers: [], exchanges: [], cancels: [], withdrawals: [] };
   },
 
-  subscribeEvents(onEvent: (e: ProgressEvent) => void, onError?: (e: Event) => void): () => void {
-    let src: EventSource | null = null;
-    try {
-      src = new EventSource(`${SYNC_BASE}/api/events`);
-    } catch {
-      return () => {};
-    }
-    src.onmessage = (ev: MessageEvent) => {
-      try {
-        onEvent(JSON.parse(ev.data) as ProgressEvent);
-      } catch {
-        onEvent({ type: "raw", msg: String(ev.data) });
-      }
-    };
-    if (onError) src.onerror = onError;
-    return () => src?.close();
-  },
+  // Operator actions run on the harness, so surface ITS progress stream (deploy /
+  // Start-90%-flow / withdraw logs) in the drawer.
+  subscribeEvents: (onEvent, onError) => harnessSubscribe(onEvent, onError),
 
   /** Bring up a real local Midnight wallet (facade mode) on the configured network.
       Lazy-imports the heavy SDK so it never touches the harness/demo bundle. */
@@ -195,12 +178,16 @@ export const chainClient: PresaleClient = {
     return clientExchange(BigInt(opts?.totalToken ?? 1));
   },
 
-  // ── write path: not wired in chain mode yet ──────────────────────────────────
-  buildOffers: notYet("Building offers"),
-  exchange: notYet("Exchange"),
-  cancel: notYet("Cancel"),
-  deploy: notYet("Deploy"),
-  withdraw: notYet("Withdraw"),
-  // walletsBatch intentionally omitted — `useBuyer` checks for it and reports that
-  // prepurchase isn't supported by this client.
+  // ── operator / intermediary actions: driven by the harness for now ───────────
+  // Until the zswap state-machine service exists, the operator IS the harness: deploy,
+  // seed simulated buyers, the manual "Start 90% flow" batch (exchange), withdraw, and
+  // cancel route to the harness API. Buyers still self-serve their own `buy` on-chain.
+  deploy: (body) => api.deploy(body),
+  walletsBatch: (body) => api.walletsBatch(body),
+  createWallet: (body) => api.createWallet(body),
+  fundWallet: (id, body) => api.fundWallet(id, body),
+  buildOffers: (body) => api.buildOffers(body),
+  exchange: (walletIds) => api.exchange(walletIds),
+  cancel: (walletIds) => api.cancel(walletIds),
+  withdraw: () => api.withdraw(),
 };
