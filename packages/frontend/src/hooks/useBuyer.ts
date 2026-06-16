@@ -84,32 +84,13 @@ export function useBuyer(state: HarnessState | null, refresh: () => void, target
       setError(null);
       setDone(null);
       try {
-        // Chain mode: the connected wallet builds + proves + submits its own exchange.
-        if (client.mode === "chain") {
-          if (!client.buy) throw new Error("this client cannot buy");
-          const r = (await client.buy(qty, targetContract)) as { txHash?: string; walletId?: string } | undefined;
-          // Remember the wallet so its on-chain holdings show (same machinery as harness mode).
-          if (r?.walletId) setIds((prev) => (prev.includes(r.walletId as string) ? prev : [...prev, r.walletId as string]));
-          setDone(`Bought ${qty.toLocaleString()} ${ticker}${r?.txHash ? ` — tx ${r.txHash.slice(0, 10)}…` : ""}`);
-          refresh();
-          return;
-        }
-        // Harness/demo mode: one funded buyer wallet, intent = qty tickets.
-        if (!client.walletsBatch) throw new Error("this client does not support prepurchase");
-        const res = await client.walletsBatch({ count: 1, minTickets: qty, maxTickets: qty });
-        const id = res.wallets[0]?.id;
-        if (!id) throw new Error("wallet creation returned no id");
-        setIds((prev) => [...prev, id]);
-        // Build its NIGHT→TOKENX offer.
-        await client.buildOffers({ walletIds: [id] });
-        // Past 90%, buyers self-serve their own exchange; before, it waits for the batch.
-        const reached = campaign.threshold90 > 0 && campaign.tokensSold >= campaign.threshold90;
-        if (reached) {
-          await client.exchange([id]);
-          setDone(`Bought ${qty.toLocaleString()} ${ticker}`);
-        } else {
-          setDone(`Committed ${qty.toLocaleString()} ${ticker} — settles when the sale reaches 90%`);
-        }
+        // The connected wallet builds + proves + submits its own exchange (gate-free /
+        // post-90%). Pre-90% gated sales aren't self-servable — the BuyBox disables the
+        // button for those, so we only reach here when the sale accepts direct buys.
+        const r = (await client.buy(qty, targetContract)) as { txHash?: string; walletId?: string } | undefined;
+        // Remember the wallet so its on-chain holdings show.
+        if (r?.walletId) setIds((prev) => (prev.includes(r.walletId as string) ? prev : [...prev, r.walletId as string]));
+        setDone(`Bought ${qty.toLocaleString()} ${ticker}${r?.txHash ? ` — tx ${r.txHash.slice(0, 10)}…` : ""}`);
         refresh();
       } catch (e) {
         setError(msg(e));

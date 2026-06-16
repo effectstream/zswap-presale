@@ -23,12 +23,7 @@ import type {
 } from "../types";
 import type { TrackedCampaign } from "./syncApi";
 
-export type PresaleMode = "harness" | "chain";
-
 export interface PresaleClient {
-  /** Which backend this client talks to (drives demo-mode affordances + diagnostics). */
-  readonly mode: PresaleMode;
-
   // ── reads ──────────────────────────────────────────────────────────────────
   /** Full lifecycle snapshot (campaign + wallets + offers + history). Polled. */
   getState(signal?: AbortSignal): Promise<HarnessState>;
@@ -69,7 +64,8 @@ export interface PresaleClient {
   joinContract?(opts?: { seed?: string }): Promise<unknown>;
   /** Chain mode only: signal test for a client-side callTx.exchange. */
   tryExchange?(opts?: { seed?: string; totalToken?: number }): Promise<unknown>;
-  /** Chain mode: buyer purchase — build + prove + submit a client-side exchange of `qty`
-      against `contractAddress` (defaults to the boot contract when omitted). */
-  buy?(qty: number, contractAddress?: string): Promise<unknown>;
+  /** Buyer purchase — build + prove + submit a client-side exchange of `qty` against
+      `contractAddress` (defaults to the boot contract when omitted). Gate-free /
+      post-90% only; pre-90% gated sales settle via the operator batch. */
+  buy(qty: number, contractAddress?: string): Promise<unknown>;
 }

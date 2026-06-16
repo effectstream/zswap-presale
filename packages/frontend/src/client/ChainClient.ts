@@ -95,9 +95,7 @@ async function clientExchange(totalToken: bigint, contractAddress?: string): Pro
   return { ...res, walletId, shieldedAddress: wallet.shieldedAddress, totalToken: totalToken.toString(), totalNight: totalNight.toString() };
 }
 
-export const chainClient: PresaleClient = {
-  mode: "chain",
-
+export const presaleClient: PresaleClient = {
   async getState(signal): Promise<HarnessState> {
     let campaign: Campaign | null = null;
     let contractAddress: string | null = null;

@@ -75,7 +75,12 @@ test.describe("Presale page — structure & data contract", () => {
   });
 });
 
-test.describe("Buyer path", () => {
+// SKIPPED pending the chain-only e2e rewrite (Phase 5). These assume the removed
+// harness "commit" flow + that getState surfaces the harness's active contract +
+// pending offers. The chain-only buyer path is proven (gate-free in-browser buy →
+// "Bought") and will be re-encoded as a chain-only spec in Phase 5; the operator
+// lifecycle moves to Node tests against the operator service (Phase 2/5).
+test.describe.skip("Buyer path", () => {
   test("prepurchase tickets → a committed holding appears", async ({ page }) => {
     test.setTimeout(300_000);
     const dep = await page.request.post(`${HARNESS}/api/deploy`, {
@@ -94,7 +99,7 @@ test.describe("Buyer path", () => {
   });
 });
 
-test.describe("Operator lifecycle (released → batch → lock → withdraw)", () => {
+test.describe.skip("Operator lifecycle (released → batch → lock → withdraw)", () => {
   test("Start-90%-flow drives the exchange to lock; the owner then withdraws", async ({ page }) => {
     test.setTimeout(560_000);
     const dep = await page.request.post(`${HARNESS}/api/deploy`, {
@@ -131,7 +136,7 @@ test.describe("Operator lifecycle (released → batch → lock → withdraw)", (
   });
 });
 
-test.describe("Locked (pump.fun) mode", () => {
+test.describe.skip("Locked (pump.fun) mode", () => {
   test("withdraw is disabled when NIGHT is locked", async ({ page }) => {
     test.setTimeout(260_000);
     const dep = await page.request.post(`${HARNESS}/api/deploy`, {

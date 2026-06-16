@@ -135,7 +135,6 @@ export function ExplorePresales({
             state={selectedState}
             buyer={buyer}
             refresh={refreshGlobal}
-            mode={client.mode}
             isActive={isActive}
           />
         ) : (
@@ -243,14 +242,12 @@ function PresaleDetail({
   state,
   buyer,
   refresh,
-  mode,
   isActive,
 }: {
   campaign: TrackedCampaign;
   state: HarnessState | null;
   buyer: UseBuyer;
   refresh: () => void;
-  mode: "harness" | "chain";
   isActive: boolean;
 }) {
   const meta = tokenMeta(campaign);
@@ -260,9 +257,10 @@ function PresaleDetail({
   const sold = campaign.tokensSold;
   const remaining = Math.max(0, target - sold);
   const locked = campaign.status === 1;
-  const selfServe = campaign.threshold90 > 0 && sold >= campaign.threshold90;
-  // Harness mode can only transact its OWN active contract; chain mode buys any.
-  const buyable = mode === "chain" || isActive;
+  // Buyers self-serve their own exchange in the browser when the sale is gate-free
+  // (threshold 0) or already past 90%. Pre-90% gated sales settle via the operator
+  // batch (the intermediary holds the secret), so the buyer can't transact directly.
+  const buyable = campaign.threshold90 === 0 || sold >= campaign.threshold90;
 
   const [qty, setQty] = useState("");
   const n = Math.floor(parseFloat(qty.replace(/,/g, "")) || 0);
@@ -279,10 +277,8 @@ function PresaleDetail({
   const buyLabel = locked
     ? "Sale locked"
     : !buyable
-      ? "Chain mode only"
-      : selfServe
-        ? "Buy · shielded ZSwap"
-        : "Prepurchase · shielded ZSwap";
+      ? "Awaiting 90% batch"
+      : "Buy · shielded ZSwap";
 
   return (
     <section className="zs-card pcard">
@@ -339,7 +335,7 @@ function PresaleDetail({
       {/* ── prepurchase (merged into the detail panel) ── */}
       <div className="pcard__buy">
         <div className="buy__top">
-          <div className="zs-field-label">{selfServe ? "Buy tickets" : "Prepurchase tickets"}</div>
+          <div className="zs-field-label">Buy tickets</div>
           <button type="button" className="buy__max" onClick={() => setQty(String(remaining))} title="Tickets still available">
             MAX · {fmt(remaining)}
           </button>
@@ -394,10 +390,8 @@ function PresaleDetail({
 
         <div className="buy__note">
           {!buyable
-            ? `Buying a tracked presale runs the exchange in your browser — switch the app to chain mode (VITE_PRESALE_MODE=chain) to purchase this one.`
-            : selfServe
-              ? `Past 90% — your NIGHT→${meta.ticker} ZSwap executes immediately.`
-              : `Your NIGHT is committed as a shielded ZSwap and settles once the sale reaches 90%. If it never fills, it's refundable.`}
+            ? `Direct buys open at 90%. Until then this gated sale settles via the operator's batch (it holds the intermediary secret).`
+            : `Your NIGHT→${meta.ticker} ZSwap is built, proved and submitted in your browser — it executes immediately.`}
         </div>
       </div>
 
