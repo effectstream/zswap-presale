@@ -3,16 +3,18 @@ import { useHarnessState } from "./hooks/useHarnessState";
 import { useBuyer } from "./hooks/useBuyer";
 import { DeployPresale } from "./components/DeployPresale";
 import { ExplorePresales } from "./components/ExplorePresales";
+import { Faucet } from "./components/Faucet";
 import { HoldingsPanel } from "./components/HoldingsPanel";
 import { HowItWorks } from "./components/HowItWorks";
 import { LogDrawer } from "./components/LogDrawer";
 import { Mark, Icon } from "./components/icons";
 import { ConnIndicator } from "./components/primitives";
 
-type Section = "explore" | "mine" | "how";
+type Section = "explore" | "mine" | "faucet" | "how";
 const SECTIONS: ReadonlyArray<readonly [Section, string]> = [
   ["explore", "Explore"],
   ["mine", "My Presales"],
+  ["faucet", "Faucet"],
   ["how", "How it works"],
 ];
 
@@ -34,7 +36,9 @@ export function App() {
       ? { t: "Explore presales", s: "Browse and buy any presale this node tracks — or paste a contract address to track a new one." }
       : section === "mine"
         ? { t: "My Presales", s: "Your holdings and refunds — or deploy a new presale." }
-        : { t: "How it works", s: "The shielded presale lifecycle, end to end." };
+        : section === "faucet"
+          ? { t: "Faucet", s: "Get NIGHT to spend on a presale." }
+          : { t: "How it works", s: "The shielded presale lifecycle, end to end." };
 
   return (
     <div className="app">
@@ -105,6 +109,10 @@ export function App() {
               <div className="col-narrow">
                 <HoldingsPanel state={state} refresh={refresh} buyer={buyer} />
                 <DeployPresale state={state} refresh={refresh} />
+              </div>
+            ) : section === "faucet" ? (
+              <div className="col-narrow">
+                <Faucet />
               </div>
             ) : (
               <div className="col-narrow">
