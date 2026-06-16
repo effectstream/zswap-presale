@@ -22,7 +22,7 @@ export async function campaignIndexedTest(_db: Client): Promise<void> {
             // Deploy defaults: price=10, target=100, status='open' (see deploy.ts).
             return (
               BigInt(row.price) === 10n &&
-              BigInt(row.target_tickets) === 100n &&
+              BigInt(row.target_tokens) === 100n &&
               row.status === "open"
             );
           }
@@ -35,8 +35,8 @@ export async function campaignIndexedTest(_db: Client): Promise<void> {
     return false;
   });
 
-  await assert("settlement history endpoint returns an array (GET /api/settlements)", async () => {
-    const res = await fetch(`${BASE}/api/settlements`);
+  await assert("exchange history endpoint returns an array (GET /api/exchanges)", async () => {
+    const res = await fetch(`${BASE}/api/exchanges`);
     if (!res.ok) return false;
     const arr = await res.json();
     return Array.isArray(arr);
