@@ -46,7 +46,8 @@ export function WalletProvider({ children }: { children: ReactNode }) {
       const cfg = await fetchMidnightConfig();
       setNetworkId(cfg.networkId);
       const w = await getWallet(cfg);
-      setAddress(w.shieldedAddress ?? null);
+      // Prefer the human-readable Midnight address (mn_shield-addr_…); fall back to hex.
+      setAddress(w.shieldedAddressBech32 ?? w.shieldedAddress ?? null);
       setStatus("connected");
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));

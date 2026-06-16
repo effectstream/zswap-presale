@@ -7,7 +7,13 @@
 //
 // Heavy Midnight SDK (ledger-v8 / onchain-runtime WASM) — only ever loaded lazily.
 
+import { Buffer } from "buffer";
 import { MidnightLocalConnector, type MidnightLocalApi } from "@effectstream/wallets/midnight-local";
+import {
+  ShieldedAddress,
+  ShieldedCoinPublicKey,
+  ShieldedEncryptionPublicKey,
+} from "@midnight-ntwrk/wallet-sdk-address-format";
 
 export interface NetworkUrls {
   indexer: string;
@@ -29,12 +35,34 @@ export interface ConnectedWallet {
   seed: string;
   networkId: string;
   unshieldedAddress: string;
+  /** Raw coinPublicKey hex (what MidnightLocal exposes). */
   shieldedAddress?: string;
+  /** Human-readable Midnight shielded address (Bech32m, "mn_shield-addr_…"). */
+  shieldedAddressBech32?: string;
   dustAddress?: string;
   /** @midnight-ntwrk/wallet-sdk-facade WalletFacade (submit/balance/prove/state). */
   walletFacade: unknown;
   /** Raw WalletResult from @effectstream/midnight-contracts (secret keys, etc.). */
   walletResult: unknown;
+}
+
+/** Derive the human-readable Bech32m shielded address ("mn_shield-addr_…") from the
+    wallet's coin + encryption public keys. Returns undefined if it can't be built. */
+function toBech32mShieldedAddress(walletResult: unknown, networkId: string): string | undefined {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const zk = (walletResult as any)?.zswapSecretKeys;
+    const cpkHex = String(zk?.coinPublicKey ?? "").replace(/^0x/, "");
+    const epkHex = String(zk?.encryptionPublicKey ?? "").replace(/^0x/, "");
+    if (cpkHex.length !== 64 || epkHex.length !== 64) return undefined;
+    const addr = new ShieldedAddress(
+      new ShieldedCoinPublicKey(Buffer.from(cpkHex, "hex")),
+      new ShieldedEncryptionPublicKey(Buffer.from(epkHex, "hex")),
+    );
+    return ShieldedAddress.codec.encode(networkId as never, addr).asString();
+  } catch {
+    return undefined;
+  }
 }
 
 /** Public Midnight endpoints, read from the sync-node (proxied at /sync). Pass a
@@ -82,6 +110,7 @@ export async function connectLocalWallet(
     networkId: cfg.networkId,
     unshieldedAddress: api.unshieldedAddress,
     shieldedAddress: api.shieldedAddress,
+    shieldedAddressBech32: toBech32mShieldedAddress(api.walletResult, cfg.networkId),
     dustAddress: api.dustAddress,
     walletFacade: api.walletFacade,
     walletResult: api.walletResult,

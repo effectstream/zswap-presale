@@ -26,7 +26,7 @@ export function WalletButton() {
     return (
       <div className="wallet">
         <button type="button" className="zs-btn zs-btn--ghost wallet__pill" onClick={() => setOpen((o) => !o)} title={w.address}>
-          <span className="wallet__dot" /> <Mono>{shortHash(w.address, 5, 4)}</Mono>
+          <span className="wallet__dot" /> <Mono>{shortHash(w.address, 12, 6)}</Mono>
         </button>
         {open ? (
           <div className="wallet__menu" onMouseLeave={() => setOpen(false)}>

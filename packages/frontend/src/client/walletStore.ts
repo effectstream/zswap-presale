@@ -29,9 +29,9 @@ function saveSeed(seed: string): void {
   }
 }
 
-/** The connected wallet's address (coinPublicKey), or null until connected. */
+/** The connected wallet's human-readable Midnight address (mn_…), or null. */
 export function walletAddress(): string | null {
-  return connected?.shieldedAddress ?? null;
+  return connected?.shieldedAddressBech32 ?? connected?.shieldedAddress ?? null;
 }
 
 export function isConnected(): boolean {
