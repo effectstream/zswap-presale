@@ -45,7 +45,7 @@ import {
 } from "./wallet-manager.ts";
 import { buildOffers } from "./offer-builder.ts";
 import { exchangeAll, autoBatchIfReady } from "./exchange.ts";
-import { validatePostedOffer } from "./real-buyer.ts";
+import { validatePostedOffer, registerOfferNullifiers } from "./real-buyer.ts";
 import { cancelAll } from "./cancel.ts";
 import { withdraw } from "./withdraw.ts";
 import { redeploy } from "./deploy.ts";
@@ -340,7 +340,10 @@ app.post("/api/offers", async (req, reply) => {
     if (campaign.status !== 0) throw new Error(`sale status is ${campaign.status} (not open)`);
     const night = campaign.price * tokens; // operator-authoritative (not trusted from the body)
     const provenTx = new Uint8Array(Buffer.from(provenHex, "hex"));
-    validatePostedOffer(provenTx, tokens, night, store.contractAddress);
+    // Validate (deserialize + price + deltas + wellFormed crypto), then dedup the offer's
+    // nullifiers so the same coin can't be POSTed twice and double-count toward 90%.
+    const { nullifiers } = validatePostedOffer(provenTx, tokens, night, store.contractAddress);
+    registerOfferNullifiers(nullifiers);
 
     const id = store.nextOfferId();
     store.offers.set(id, { id, walletId: `posted-${id}`, tokens, night, kind: "exchange", status: "pending", provenTx, buyerAddress });

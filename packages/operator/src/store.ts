@@ -124,6 +124,8 @@ class Store {
   funderPoolReady = false;
   /** true once the 90% auto-batch has fired for the CURRENT deploy (idempotent — fire once) */
   autoBatchFired = false;
+  /** nullifiers of accepted POSTed offers — operator-local double-spend dedup (Phase 4) */
+  acceptedNullifiers = new Set<string>();
 
   nextWalletId(): string {
     return `w${++this.#wid}`;
@@ -169,6 +171,7 @@ class Store {
     this.campaign = null;
     this.secrets = null;
     this.autoBatchFired = false;
+    this.acceptedNullifiers = new Set<string>();
     // stop + drop buyer wallets; keep master AND the funder pool (both long-lived).
     this.wallets = new Map(
       [...this.wallets.entries()].filter(([, w]) => w.role === "master" || w.role === "funder"),

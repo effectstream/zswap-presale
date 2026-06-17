@@ -42,6 +42,7 @@ import {
 } from "./midnight.ts";
 import { getMasterProviders } from "./wallet-manager.ts";
 import { checkImbalances, deserializeProvenBuyerOffer } from "./exchange.ts";
+import { verifyOfferWellFormed, collectNullifiers } from "./validator.ts";
 
 /**
  * BUYER side (would run in the browser). Build the buyer's unbalanced NIGHT→TOKENX
@@ -86,29 +87,47 @@ export async function buildProvenBuyerOffer(
 }
 
 /**
- * Validate a POSTed proven buyer offer before accumulating it. Does the tractable
- * checks: it deserializes (a malformed / non-proven blob throws), the claimed
- * NIGHT == price·tokens, and the offer's OWN segment-0 deltas are exactly
- * { NIGHT: +night, TOKENX: -tokens } — i.e. the proven offer really spends `night`
- * NIGHT and takes `tokens` TOKENX of THIS contract's color, matching the metadata.
+ * Validate a POSTed proven buyer offer before accumulating it. Checks, cheap → expensive:
+ *   - deserializes (a malformed / wrong-stage blob throws);
+ *   - claimed NIGHT == price·tokens, and the offer's OWN segment-0 deltas are exactly
+ *     { NIGHT: +night, TOKENX: -tokens } — the offer really spends `night` and takes
+ *     `tokens` TOKENX of THIS contract's color, matching the metadata;
+ *   - CRYPTO (Phase 4): `wellFormed` verifies the ZK proofs, rejecting forged / made-up
+ *     coins (see validator.ts — the reference's security-critical check).
  *
- * Full cryptographic proof verification (wellFormed against live ledger state) is
- * DEFERRED — that's the "hard topic". A bad offer still can't settle: the merged
- * exchange tx is re-checked for net-zero before submit and the node verifies every
- * proof at apply time, so an invalid offer is rejected on-chain, not silently banked.
+ * Returns the offer's nullifiers so the caller can dedup (no double-counting the same
+ * coin toward 90%). Chain liveness (nullifier-spent on chain / merkle-root-known) is
+ * Phase B. Throws on any invalid offer.
  */
 export function validatePostedOffer(
   provenTx: Uint8Array,
   tokens: bigint,
   night: bigint,
   contractAddress: string,
-): void {
+): { nullifiers: string[] } {
   if (tokens <= 0n) throw new Error("tokens must be > 0");
   const tx = deserializeProvenBuyerOffer(provenTx); // throws on a malformed / wrong-stage blob
   const TOKENX_COLOR: RawTokenType = tokenXColor(contractAddress);
   const seg = checkImbalances(tx, SEGMENT, NIGHT_COLOR, TOKENX_COLOR);
   if (seg.a !== night) throw new Error(`offer NIGHT delta ${seg.a} != expected +${night} (price·tokens)`);
   if (seg.b !== -tokens) throw new Error(`offer TOKENX delta ${seg.b} != expected -${tokens}`);
+  // Crypto: verify the ZK proofs (rejects forged offers that would inflate the 90% count).
+  verifyOfferWellFormed(tx, new Date());
+  return { nullifiers: collectNullifiers(tx) };
+}
+
+/**
+ * Operator-local double-spend dedup: reject a POSTed offer whose nullifier we've already
+ * accumulated (the same coin POSTed twice would double-count toward 90%). Throws on a
+ * duplicate; otherwise records the nullifiers. (Chain-wide spent detection is Phase B.)
+ */
+export function registerOfferNullifiers(nullifiers: string[]): void {
+  for (const n of nullifiers) {
+    if (store.acceptedNullifiers.has(n)) {
+      throw new Error(`duplicate offer — nullifier already accumulated: ${n.slice(0, 16)}…`);
+    }
+  }
+  for (const n of nullifiers) store.acceptedNullifiers.add(n);
 }
 
 export interface RealBuyerResult {

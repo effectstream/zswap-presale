@@ -271,7 +271,7 @@ export async function autoBatchTriggerTest(): Promise<void> {
  */
 export async function postedOfferBatchTest(): Promise<void> {
   const { op, providers } = await bootOperator();
-  const { buildProvenBuyerOffer, validatePostedOffer } = await import("../../operator/src/real-buyer.ts");
+  const { buildProvenBuyerOffer, validatePostedOffer, registerOfferNullifiers } = await import("../../operator/src/real-buyer.ts");
   const { store } = await import("../../operator/src/store.ts");
   const { readShieldedBalance, tokenXColor, waitForShieldedSync } = await import("../../operator/src/midnight.ts");
 
@@ -281,9 +281,33 @@ export async function postedOfferBatchTest(): Promise<void> {
 
   // BUYER side: prove their own offer client-side; the operator validates it (the POST).
   const provenTx = await buildProvenBuyerOffer(buyer, 1n, PRICE, contractAddress);
-  await assert("posted-offer: validates (deserialize + price + segment-0 deltas)", async () => {
-    validatePostedOffer(provenTx, 1n, PRICE, contractAddress); // throws on a bad offer
-    return provenTx instanceof Uint8Array && provenTx.length > 0;
+  let nullifiers: string[] = [];
+  await assert("posted-offer: validates (deserialize + price + deltas + wellFormed crypto) → nullifiers", async () => {
+    ({ nullifiers } = validatePostedOffer(provenTx, 1n, PRICE, contractAddress)); // throws on a bad offer
+    return nullifiers.length > 0;
+  });
+
+  // A FORGED / tampered offer is rejected by the crypto (wellFormed) check.
+  await assert("posted-offer: a tampered offer is REJECTED (wellFormed/deserialize)", async () => {
+    const bad = Uint8Array.from(provenTx);
+    for (let i = 64; i < 96 && i < bad.length; i++) bad[i] ^= 0xff;
+    try {
+      validatePostedOffer(bad, 1n, PRICE, contractAddress);
+      return false; // should have thrown
+    } catch {
+      return true;
+    }
+  });
+
+  // Operator-local double-spend dedup: the same nullifier can't be accumulated twice.
+  await assert("posted-offer: duplicate nullifier is rejected (no double-counting toward 90%)", async () => {
+    registerOfferNullifiers(nullifiers); // first accept — ok
+    try {
+      registerOfferNullifiers(nullifiers); // same coin again — must reject
+      return false;
+    } catch {
+      return true;
+    }
   });
 
   // Accumulate it as a pending exchange offer carrying the proven bytes (what /api/offers does).
