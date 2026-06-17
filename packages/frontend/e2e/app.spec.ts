@@ -132,4 +132,43 @@ test.describe("Buyer path (chain-only)", () => {
     // ample room (a contended proof server can push this well past 200s).
     await expect(page.getByText(/Bought 1 ORANGE/)).toBeVisible({ timeout: 320_000 });
   });
+
+  test("pre-90% gated → commit a proved offer (POST /api/offers, settles at 90%)", async ({ page }) => {
+    test.setTimeout(560_000);
+
+    // A GATED sale (target 10 → threshold90 9): a buyer can't self-serve (the gate needs
+    // the intermediary secret), so the browser builds + proves its OWN offer and POSTs it;
+    // the operator settles it at the 90% batch. Here we verify the commit path end-to-end.
+    const dep = await page.request.post("/api/deploy", {
+      data: { price: 10, target: 10, nightReleased: true, tokenName: "GATED" },
+      timeout: 300_000,
+    });
+    expect(dep.ok(), `deploy: ${dep.status()}`).toBeTruthy();
+    const { contractAddress } = (await dep.json()) as { contractAddress: string };
+    const trk = await page.request.post("/sync/api/contracts", { data: { address: contractAddress }, timeout: 30_000 });
+    expect(trk.ok(), `track: ${trk.status()}`).toBeTruthy();
+
+    await page.goto("/");
+    await expect(page.getByText("Connected").first()).toBeVisible({ timeout: 20_000 });
+
+    // Connect + faucet (same as the buyer path).
+    await page.getByRole("button", { name: "Connect wallet" }).click();
+    await page.getByRole("button", { name: "Local dev wallet" }).click();
+    await page.getByRole("tab", { name: "Faucet" }).click();
+    const fundBtn = page.getByRole("button", { name: /Fund my wallet/ });
+    await expect(fundBtn).toBeEnabled({ timeout: 120_000 });
+    await fundBtn.click();
+    await expect(page.getByText(/Sent .* NIGHT|Funded . wallet balance/)).toBeVisible({ timeout: 30_000 });
+    await page.waitForTimeout(30_000);
+
+    // Select the gated sale; the buy button reads "Commit · settles at 90%".
+    await page.getByRole("tab", { name: "Explore" }).click();
+    await page.locator(".explore__item").filter({ hasText: "GATED" }).first().click();
+    await page.getByLabel("Ticket quantity").fill("2");
+    const commitBtn = page.getByRole("button", { name: /Commit/ });
+    await expect(commitBtn).toBeEnabled({ timeout: 30_000 });
+    await commitBtn.click();
+    // The offer is built + proved in the browser, then POSTed — give the ZK proof room.
+    await expect(page.getByText(/Committed 2 GATED/)).toBeVisible({ timeout: 320_000 });
+  });
 });
