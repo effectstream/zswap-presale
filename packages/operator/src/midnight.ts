@@ -94,8 +94,9 @@ export const PRIVATE_STATE_ID = "preorderPrivateState";
 export const PRIVATE_STATE_STORE = "preorder-private-state";
 
 // Block-size ceiling for buyer legs per settle/redeem tx. Measured ceiling ~18
-// pairs; 16 gives headroom (one settle/redeem tx == one block).
-export const BATCH_LIMIT = 16;
+// pairs; 16 gives headroom (one settle/redeem tx == one block). Env-overridable so
+// tests can force a small limit (a multi-batch series with few buyers).
+export const BATCH_LIMIT = Math.max(1, Number(process.env.BATCH_LIMIT ?? 16));
 
 export const SEGMENT = 0; // everything nets in the guaranteed segment
 

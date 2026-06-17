@@ -54,6 +54,13 @@ async function main(): Promise<void> {
     const { campaignIndexedTest } = await import("./stm/api.test.ts");
     await campaignIndexedTest(db);
 
+    // ── Phase C: Operator lifecycle (multiple users, a series of batches) ────
+    // Drives the operator engine IN-PROCESS against this stack's Midnight (deploy +
+    // fund N buyers + execute a multi-batch series crossing 90% → lock at 100%).
+    console.log("\n--- Phase C: Operator lifecycle (multi-user, multi-batch) ---\n");
+    const { multiBatchLifecycleTest } = await import("./stm/lifecycle.test.ts");
+    await multiBatchLifecycleTest();
+
     printSummary();
   } catch (e) {
     printSummary();

@@ -9,6 +9,29 @@ export const API_PORT = parseInt(
   process.env["EFFECTSTREAM_API_PORT"] || "9999",
   10,
 );
+export const OPERATOR_PORT = parseInt(process.env["OPERATOR_PORT"] || "3340", 10);
+export const OPERATOR_BASE = `http://localhost:${OPERATOR_PORT}`;
+
+/** Wait until the operator's funder pool is ready (it can fund buyers). Polls
+    /api/state for at least one funder wallet (initFunderPool completed). */
+export async function waitForOperator(timeoutMs = 300_000): Promise<void> {
+  console.log("Waiting for operator funder pool…");
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    try {
+      const res = await fetch(`${OPERATOR_BASE}/api/state`);
+      if (res.ok) {
+        const j = (await res.json()) as { wallets?: Array<{ role?: string }> };
+        const funders = (j.wallets ?? []).filter((w) => w.role === "funder");
+        if (funders.length >= 1) return;
+      }
+    } catch {
+      // not ready
+    }
+    await delay(2000);
+  }
+  throw new Error("Operator funder pool not ready within timeout");
+}
 
 const DB_HOST = process.env["DB_HOST"] || "localhost";
 const DB_USER = process.env["DB_USER"] || "postgres";
