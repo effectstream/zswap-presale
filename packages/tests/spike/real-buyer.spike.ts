@@ -76,3 +76,88 @@ export async function realBuyerSpike(): Promise<void> {
     return bal === 1n;
   });
 }
+
+/**
+ * Phase 4 spike — does Transaction.wellFormed (the reference validator's crypto check)
+ * pass on OUR proven offers? Our offers are proven-UNBOUND ("pre-binding"); the
+ * zswap-da validator validates finalized ("binding") Lace offers, so we must learn
+ * whether wellFormed accepts pre-binding or needs .bind() first. We also confirm it
+ * REJECTS a tampered offer (so it's a real check, not a no-op). Strictness mirrors
+ * refstate.ts: enforceBalancing=false (open offers are unbalanced), verifyNativeProofs=
+ * true (verify the ZK proofs), enforceLimits=false; against a blank LedgerState.
+ */
+export async function wellFormedSpike(): Promise<void> {
+  const { redeploy } = await import("../../operator/src/deploy.ts");
+  const { getMaster, getMasterProviders, initFunderPool, createAndFundBuyers } = await import(
+    "../../operator/src/wallet-manager.ts"
+  );
+  const { buildProvenBuyerOffer } = await import("../../operator/src/real-buyer.ts");
+  const { Transaction, LedgerState, WellFormedStrictness } = (await import("@midnight-ntwrk/ledger-v8")) as any;
+
+  await getMaster();
+  await initFunderPool();
+  await getMasterProviders();
+  const { contractAddress } = await redeploy({ price: PRICE, target: 10n, nightReleased: true, tokenName: "WellFormed" });
+  const [buyer] = await createAndFundBuyers(1, 1, 1, PRICE);
+  // No balancer needed — this spike only BUILDS + proves an offer and checks wellFormed
+  // locally (no on-chain submit).
+
+  // A real PROVEN buyer offer, exactly as POSTed (proven-unbound / "pre-binding").
+  const serialized = await buildProvenBuyerOffer(buyer, 1n, PRICE, contractAddress);
+
+  const NETWORK = "undeployed";
+  const strictness = () => {
+    const s = new WellFormedStrictness();
+    s.enforceBalancing = false;
+    s.verifyNativeProofs = true;
+    s.verifyContractProofs = true;
+    s.verifySignatures = true;
+    s.enforceLimits = false;
+    return s;
+  };
+
+  // Records which form wellFormed accepts, so Phase A knows whether to bind first.
+  let acceptedForm: "pre-binding" | "after-bind" | "none" = "none";
+
+  await assert("wellFormed: ACCEPTS our real proven offer (pre-binding, or after .bind())", async () => {
+    const blank = LedgerState.blank(NETWORK);
+    const tx = Transaction.deserialize("signature", "proof", "pre-binding", serialized);
+    try {
+      tx.wellFormed(blank, strictness(), new Date());
+      acceptedForm = "pre-binding";
+      return true;
+    } catch (e) {
+      console.log(`  pre-binding wellFormed threw: ${(e as Error).message} — trying .bind()…`);
+      try {
+        tx.bind().wellFormed(LedgerState.blank(NETWORK), strictness(), new Date());
+        acceptedForm = "after-bind";
+        return true;
+      } catch (e2) {
+        console.log(`  after-bind wellFormed ALSO threw: ${(e2 as Error).message}`);
+        return false;
+      }
+    }
+  });
+  console.log(`  → wellFormed accepts the offer in form: ${acceptedForm}`);
+
+  await assert("wellFormed: REJECTS a tampered offer (corruption is caught)", async () => {
+    const bad = Uint8Array.from(serialized);
+    for (let i = 64; i < 96 && i < bad.length; i++) bad[i] ^= 0xff; // corrupt the proof region
+    try {
+      const tx = Transaction.deserialize("signature", "proof", "pre-binding", bad);
+      try {
+        tx.wellFormed(LedgerState.blank(NETWORK), strictness(), new Date());
+      } catch {
+        return true; // wellFormed rejected the corruption
+      }
+      try {
+        tx.bind().wellFormed(LedgerState.blank(NETWORK), strictness(), new Date());
+        return false; // accepted a tampered offer — bad
+      } catch {
+        return true;
+      }
+    } catch {
+      return true; // deserialize rejected the corrupted blob — also a valid rejection
+    }
+  });
+}
