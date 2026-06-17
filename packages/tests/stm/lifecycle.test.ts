@@ -1,8 +1,12 @@
-// Phase C: operator lifecycle — the "hard parts" (multiple users, a SERIES of
-// batches, the 90% gate crossing, the 100% lock). Drives the operator's real engine
-// IN-PROCESS (imports its deploy/wallet/offer/exchange functions and connects to the
-// test stack's Midnight — the proven gate.ts pattern), so no operator service needs
-// co-launching. BATCH_LIMIT=4 here so a handful of buyers spans multiple batches.
+// Phase C: operator lifecycle — the "hard parts" of the A–G state machine, driven
+// against the test stack's Midnight IN-PROCESS (we import the operator's real
+// deploy/wallet/offer/exchange/cancel/withdraw functions and let them connect to the
+// stack — the proven gate.ts pattern), so no operator service is co-launched. Every
+// proven tx is submitted via the balancing batcher (:3334) in the test stack.
+//
+// Each scenario starts with redeploy(), which calls store.resetForRedeploy() — a
+// CLEAN buyer/offer slate while keeping the warm master + funder pool — so the
+// scenarios are isolated from one another. BATCH_LIMIT=4 keeps batch counts small.
 
 // MUST be set before the operator's midnight.ts is imported (it reads them at load).
 process.env["BATCH_LIMIT"] ??= "4";
@@ -11,70 +15,208 @@ process.env["MIDNIGHT_STORAGE_PASSWORD"] ??= "YourPasswordMy1!";
 
 import { assert } from "../helpers.ts";
 
+const PRICE = 10n;
+
 /**
- * Multi-user, multi-batch lifecycle:
- *   target 5, price 10, released → threshold90 = 4.
- *   5 buyers × 1 token, BATCH_LIMIT=4 → 2 batches:
- *     batch 1 = 4 tokens (sold 0<4 → intermediary-gated), crosses 90% (sold 4 ≥ 4),
- *     batch 2 = 1 token (sold 4 ≥ 4 → post-90% direct), reaches 5 = 100% → status locks.
+ * Lazy-load the operator engine. Dynamic imports (so the env above is set first) are
+ * module-cached, so every scenario shares the SAME operator `store` singleton — the
+ * master + funder pool warmed by the first scenario are reused by the rest.
  */
-export async function multiBatchLifecycleTest(): Promise<void> {
-  // Dynamic imports so the env above is set before the operator modules load.
+async function loadOperator() {
   const { redeploy } = await import("../../operator/src/deploy.ts");
   const { getMaster, getMasterProviders, initFunderPool, createAndFundBuyers } = await import(
     "../../operator/src/wallet-manager.ts"
   );
   const { buildOffers } = await import("../../operator/src/offer-builder.ts");
   const { exchangeAll } = await import("../../operator/src/exchange.ts");
+  const { cancelAll } = await import("../../operator/src/cancel.ts");
+  const { withdraw } = await import("../../operator/src/withdraw.ts");
   const { readOnChainCampaign } = await import("../../operator/src/midnight.ts");
+  return {
+    redeploy,
+    getMaster,
+    getMasterProviders,
+    initFunderPool,
+    createAndFundBuyers,
+    buildOffers,
+    exchangeAll,
+    cancelAll,
+    withdraw,
+    readOnChainCampaign,
+  };
+}
 
-  // Warm the master + a small funder pool (so we can fund the buyers).
-  await getMaster();
-  await initFunderPool();
-  const providers = await getMasterProviders();
+/** Warm the master + a small funder pool once, then hand back the engine + providers. */
+async function bootOperator() {
+  const op = await loadOperator();
+  await op.getMaster();
+  await op.initFunderPool();
+  const providers = await op.getMasterProviders();
+  return { op, providers };
+}
 
-  // Deploy a fresh target-5 released sale (threshold90 = 4).
-  const { contractAddress } = await redeploy({ price: 10n, target: 5n, nightReleased: true, tokenName: "BatchLife" });
-
-  await assert("deploy: target 5, threshold90 4, 0 sold, open", async () => {
-    const c = await readOnChainCampaign(providers, contractAddress);
-    return !!c && c.targetTokens === 5n && c.threshold90 === 4n && c.tokensSold === 0n && c.status === 0;
-  });
-
-  // 5 buyers × 1 token (each funded price·1 = 10 NIGHT).
-  await createAndFundBuyers(5, 1, 1, 10n);
-  const offers = await buildOffers();
-  await assert("offers: 5 pending exchange offers built", async () => offers.length === 5);
-
-  // The exchange submits its proven tx via the balancing batcher (:3334) — wait for it.
-  const balUrl = process.env["BALANCER_URL"] ?? "http://localhost:3334";
+/** Poll the balancer (:3334) until it answers — its first dust wallet must be ready to submit. */
+async function waitForBalancer(): Promise<void> {
+  const url = process.env["BALANCER_URL"] ?? "http://localhost:3334";
   for (let i = 0; i < 60; i++) {
     try {
-      await fetch(balUrl, { signal: AbortSignal.timeout(2000) });
-      break;
+      await fetch(url, { signal: AbortSignal.timeout(2000) });
+      return;
     } catch {
       await new Promise((r) => setTimeout(r, 2000));
     }
   }
+}
+
+/**
+ * The headline "hard parts": multiple users + a SERIES of batches crossing 90% → lock.
+ *   target 5, price 10, released → threshold90 = 4.
+ *   5 buyers × 1 token, BATCH_LIMIT=4 → 2 batches:
+ *     batch 1 = 4 tokens (sold 0<4 → intermediary-gated), crosses 90% (sold 4 ≥ 4),
+ *     batch 2 = 1 token (sold 4 ≥ 4 → post-90% direct), reaches 5 = 100% → status locks.
+ */
+export async function multiBatchLifecycleTest(): Promise<void> {
+  const { op, providers } = await bootOperator();
+
+  const { contractAddress } = await op.redeploy({ price: PRICE, target: 5n, nightReleased: true, tokenName: "BatchLife" });
+
+  await assert("deploy: target 5, threshold90 4, 0 sold, open", async () => {
+    const c = await op.readOnChainCampaign(providers, contractAddress);
+    return !!c && c.targetTokens === 5n && c.threshold90 === 4n && c.tokensSold === 0n && c.status === 0;
+  });
+
+  await op.createAndFundBuyers(5, 1, 1, PRICE);
+  const offers = await op.buildOffers();
+  await assert("offers: 5 pending exchange offers built", async () => offers.length === 5);
+
+  // The exchange submits its proven tx via the balancing batcher (:3334) — wait for it.
+  await waitForBalancer();
 
   // Execute — operator chunks into ceil(5/4) = 2 batches (batch 1 gated, batch 2 post-90%).
-  const batches = await exchangeAll();
+  const batches = await op.exchangeAll();
   await assert("exchange: ran as a SERIES of 2 batches", async () => batches.length === 2);
 
   await assert("lifecycle: tokensSold=5, exchangeCount=2, status LOCKED at 100%", async () => {
-    const c = await readOnChainCampaign(providers, contractAddress);
+    const c = await op.readOnChainCampaign(providers, contractAddress);
     return !!c && c.tokensSold === 5n && c.exchangeCount === 2n && c.status === 1;
   });
 
   // Locked → a further exchange batch must be rejected by the contract.
   await assert("post-lock: a further exchange is rejected (sale locked)", async () => {
     try {
-      await createAndFundBuyers(1, 1, 1, 10n);
-      await buildOffers();
-      await exchangeAll();
+      await op.createAndFundBuyers(1, 1, 1, PRICE);
+      await op.buildOffers();
+      await op.exchangeAll();
       return false; // should have thrown (status != open)
     } catch {
       return true;
+    }
+  });
+}
+
+/**
+ * Gate negative + cancel, on ONE pre-90% sale (target 10 → threshold90 9, so a single
+ * token stays in the gated region):
+ *   - a pre-90% exchange proven with the WRONG intermediary secret is rejected
+ *     (proves the gate is real proof-of-knowledge, not a no-op) and applies nothing;
+ *   - the SAME offer proven with the REAL secret succeeds (sold 0→1, still open);
+ *   - the holder then cancels: TOKENX returned → NIGHT refunded, sold 1→0, cancelCount 1.
+ */
+export async function gateAndCancelTest(): Promise<void> {
+  const { op, providers } = await bootOperator();
+
+  const { contractAddress } = await op.redeploy({ price: PRICE, target: 10n, nightReleased: true, tokenName: "GateCancel" });
+  await assert("gate/cancel deploy: target 10, threshold90 9, open", async () => {
+    const c = await op.readOnChainCampaign(providers, contractAddress);
+    return !!c && c.targetTokens === 10n && c.threshold90 === 9n && c.tokensSold === 0n && c.status === 0;
+  });
+
+  await op.createAndFundBuyers(1, 1, 1, PRICE);
+  await op.buildOffers();
+  await waitForBalancer();
+
+  // Wrong intermediary secret → the pre-90% gate (persistentHash([authSalt,secret]) ==
+  // intermediaryAuth) must reject; the offer stays pending and nothing lands on-chain.
+  const wrongSecret = crypto.getRandomValues(new Uint8Array(32));
+  await assert("gate: pre-90% exchange with the WRONG intermediary secret is rejected", async () => {
+    try {
+      await op.exchangeAll(undefined, { overrideIntermediarySecret: wrongSecret });
+      return false; // should have thrown
+    } catch {
+      const c = await op.readOnChainCampaign(providers, contractAddress);
+      return !!c && c.tokensSold === 0n; // nothing applied
+    }
+  });
+
+  // Same pending offer, REAL secret → succeeds. sold 0→1, still < threshold90 → open.
+  await assert("gate: the SAME offer with the REAL secret succeeds (sold 1, still open)", async () => {
+    await op.exchangeAll();
+    const c = await op.readOnChainCampaign(providers, contractAddress);
+    return !!c && c.tokensSold === 1n && c.status === 0;
+  });
+
+  // Cancel (<100%): the holder returns TOKENX and is refunded NIGHT; counters decrement.
+  await assert("cancel: holder returns TOKENX → NIGHT refund, sold 1→0, cancelCount 1", async () => {
+    await op.cancelAll();
+    const c = await op.readOnChainCampaign(providers, contractAddress);
+    return !!c && c.tokensSold === 0n && c.cancelCount === 1n && c.status === 0;
+  });
+}
+
+/**
+ * Withdraw — RELEASED mode (nightMode==1): owner may drain the NIGHT vault once locked.
+ *   target 1, released → 1 buyer ×1 token locks at 100%; withdraw drains nightReceived→0.
+ */
+export async function withdrawReleasedTest(): Promise<void> {
+  const { op, providers } = await bootOperator();
+
+  const { contractAddress } = await op.redeploy({ price: PRICE, target: 1n, nightReleased: true, tokenName: "WdRelease" });
+  await op.createAndFundBuyers(1, 1, 1, PRICE);
+  await op.buildOffers();
+  await waitForBalancer();
+  await op.exchangeAll(); // 1 token = 100% → locks
+
+  let lockedNight = 0n;
+  await assert("withdraw(released): sale LOCKED at 100% with NIGHT in the vault", async () => {
+    const c = await op.readOnChainCampaign(providers, contractAddress);
+    if (!c) return false;
+    lockedNight = c.nightReceived;
+    return c.status === 1 && c.tokensSold === 1n && c.nightReceived === PRICE && c.nightMode === 1;
+  });
+
+  await assert("withdraw(released): owner drains the NIGHT vault (nightReceived → 0)", async () => {
+    const res = await op.withdraw();
+    const c = await op.readOnChainCampaign(providers, contractAddress);
+    return !!c && c.nightReceived === 0n && res.totalNight === lockedNight;
+  });
+}
+
+/**
+ * Withdraw — FROZEN / pump.fun mode (nightMode==0): the NIGHT is locked forever; even
+ * the owner cannot withdraw. This is "THE ONLY DIFFERENCE between the two mechanisms".
+ *   target 1, nightReleased:false → lock at 100%, then withdraw() must be rejected.
+ */
+export async function withdrawFrozenTest(): Promise<void> {
+  const { op, providers } = await bootOperator();
+
+  const { contractAddress } = await op.redeploy({ price: PRICE, target: 1n, nightReleased: false, tokenName: "WdFrozen" });
+  await op.createAndFundBuyers(1, 1, 1, PRICE);
+  await op.buildOffers();
+  await waitForBalancer();
+  await op.exchangeAll(); // 1 token = 100% → locks
+
+  await assert("withdraw(frozen): sale LOCKED at 100%, nightMode frozen (0)", async () => {
+    const c = await op.readOnChainCampaign(providers, contractAddress);
+    return !!c && c.status === 1 && c.tokensSold === 1n && c.nightMode === 0 && c.nightReceived === PRICE;
+  });
+
+  await assert("withdraw(frozen): owner withdraw is rejected — NIGHT stays in the vault", async () => {
+    try {
+      await op.withdraw();
+      return false; // should have thrown (nightMode != 1)
+    } catch {
+      const c = await op.readOnChainCampaign(providers, contractAddress);
+      return !!c && c.nightReceived === PRICE; // vault untouched
     }
   });
 }

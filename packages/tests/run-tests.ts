@@ -54,12 +54,18 @@ async function main(): Promise<void> {
     const { campaignIndexedTest } = await import("./stm/api.test.ts");
     await campaignIndexedTest(db);
 
-    // ── Phase C: Operator lifecycle (multiple users, a series of batches) ────
-    // Drives the operator engine IN-PROCESS against this stack's Midnight (deploy +
-    // fund N buyers + execute a multi-batch series crossing 90% → lock at 100%).
+    // ── Phase C: Operator lifecycle (the A–G state machine, the "hard parts") ──
+    // Drives the operator engine IN-PROCESS against this stack's Midnight. Each
+    // scenario redeploys (clean slate) and exercises a hard part of the lifecycle:
+    // multi-batch crossing 90% → lock; the pre-90% gate (negative) + cancel; and the
+    // two withdraw modes (released drains, frozen/pump.fun rejects).
     console.log("\n--- Phase C: Operator lifecycle (multi-user, multi-batch) ---\n");
-    const { multiBatchLifecycleTest } = await import("./stm/lifecycle.test.ts");
+    const { multiBatchLifecycleTest, gateAndCancelTest, withdrawReleasedTest, withdrawFrozenTest } =
+      await import("./stm/lifecycle.test.ts");
     await multiBatchLifecycleTest();
+    await gateAndCancelTest();
+    await withdrawReleasedTest();
+    await withdrawFrozenTest();
 
     printSummary();
   } catch (e) {
