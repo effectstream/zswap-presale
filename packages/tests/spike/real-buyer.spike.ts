@@ -161,3 +161,73 @@ export async function wellFormedSpike(): Promise<void> {
     }
   });
 }
+
+/** Recent chain roots (the indexer's zswapMerkleTreeRoot, canonical hex) over the last
+ *  `depth` blocks — the known-roots set a Phase-4B node would maintain. */
+async function recentChainRoots(canon: (s: string) => string, depth: number): Promise<Set<string>> {
+  const URL = process.env["INDEXER_URL"] ?? "http://localhost:8088/api/v3/graphql";
+  const gql = async (query: string) => {
+    const res = await fetch(URL, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ query }),
+      signal: AbortSignal.timeout(5000),
+    });
+    return (await res.json()) as any;
+  };
+  const latest = (await gql(`{ block { height } }`))?.data?.block?.height ?? 0;
+  const set = new Set<string>();
+  for (let h = latest; h > Math.max(0, latest - depth); h--) {
+    try {
+      const r = await gql(`query{ block(offset:{height:${h}}){ transactions { __typename ... on RegularTransaction { zswapMerkleTreeRoot } } } }`);
+      for (const t of r?.data?.block?.transactions ?? []) {
+        if (t?.zswapMerkleTreeRoot) set.add(canon(String(t.zswapMerkleTreeRoot)));
+      }
+    } catch {
+      /* skip a flaky block query */
+    }
+  }
+  return set;
+}
+
+/**
+ * Phase 4B spike — does extract-root.ts read a CORRECT merkle root from OUR offers? Our
+ * ZswapInput serialization must match the pinned zswap-input[v2] layout, and the extracted
+ * root must equal a REAL recent chain root (the indexer's zswapMerkleTreeRoot, same 66-hex
+ * "73…" form) — the byte-for-byte check that distinguishes a correct parse from a
+ * coincidental one. This de-risks the trickiest part of the Phase 4B root-known liveness.
+ */
+export async function rootExtractionSpike(): Promise<void> {
+  const { redeploy } = await import("../../operator/src/deploy.ts");
+  const { getMaster, getMasterProviders, initFunderPool, createAndFundBuyers } = await import(
+    "../../operator/src/wallet-manager.ts"
+  );
+  const { buildProvenBuyerOffer } = await import("../../operator/src/real-buyer.ts");
+  const { deserializeProvenBuyerOffer } = await import("../../operator/src/exchange.ts");
+  const { extractOfferInputRoots, canonicalRootHex } = await import("../../operator/src/extract-root.ts");
+
+  await getMaster();
+  await initFunderPool();
+  await getMasterProviders();
+  const { contractAddress } = await redeploy({ price: PRICE, target: 10n, nightReleased: true, tokenName: "RootExtract" });
+  const [buyer] = await createAndFundBuyers(1, 1, 1, PRICE);
+
+  // A real proven offer; deserialize it back to a tx and extract its input's merkle root.
+  const serialized = await buildProvenBuyerOffer(buyer, 1n, PRICE, contractAddress);
+  const tx = deserializeProvenBuyerOffer(serialized);
+
+  let roots: string[] = [];
+  await assert("extract-root: reads ≥1 input root from our offer (pinned zswap-input[v2] layout)", async () => {
+    roots = extractOfferInputRoots(tx);
+    // The SCALE 33-byte run: 0x73 marker + 32-byte root → 66 hex chars.
+    return roots.length >= 1 && roots.every((r) => /^73[0-9a-f]{64}$/.test(r));
+  });
+  console.log(`  extracted root(s): ${roots.join(", ")}`);
+
+  await assert("extract-root: the extracted root is a REAL recent chain root (== indexer zswapMerkleTreeRoot)", async () => {
+    const known = await recentChainRoots(canonicalRootHex, 80);
+    const allKnown = roots.length >= 1 && roots.every((r) => known.has(canonicalRootHex(r)));
+    console.log(`  ${known.size} recent chain roots scanned; extracted root(s) all known: ${allKnown}`);
+    return allKnown;
+  });
+}
