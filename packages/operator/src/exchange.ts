@@ -248,6 +248,47 @@ async function exchangeOneBatch(
   return blockHash;
 }
 
+/**
+ * Auto-batch trigger (lifecycle step D) — the documented replacement for the manual
+ * "Start 90% flow" button. The operator ACCUMULATES pending exchange offers (simulated
+ * buyers today; POSTed ZSwaps under the real flow). Once the accumulated pending would
+ * carry the sale to >= threshold90 (~90% of target), this executes them as a batched
+ * series automatically. Fires EXACTLY ONCE per deploy (store.autoBatchFired); a no-op
+ * for gate-free sales (threshold90 0, where buyers self-serve from block one) and once
+ * the sale is already in the post-90% self-serve phase or locked. Returns the batches
+ * it ran, or null when the threshold isn't met yet (or no batch is needed).
+ *
+ * The trigger lives HERE, not in the sync-node STM, because the pending accumulation is
+ * the operator's own state — the node only sees on-chain state, so it can't see pending
+ * offers. (The node's FUTURE block presumes a DA/DB-backed pending set the node could
+ * read; that DA layer is out of scope.) The manual /api/exchange stays as an override.
+ */
+export async function autoBatchIfReady(): Promise<BatchResult[] | null> {
+  if (store.autoBatchFired) return null;
+  const providers = await getMasterProviders();
+  const campaign = await readOnChainCampaign(providers, store.contractAddress);
+  if (!campaign || campaign.status !== 0) return null; // contract gone / not open
+  if (campaign.threshold90 <= 0n) return null; // gate-free sale — buyers self-serve from block one
+  if (campaign.tokensSold >= campaign.threshold90) return null; // already past 90% (self-serve phase)
+
+  const pending = store.pendingOffers("exchange");
+  const pendingTokens = pending.reduce((a, o) => a + o.tokens, 0n);
+  if (campaign.tokensSold + pendingTokens < campaign.threshold90) return null; // < 90% accumulated yet
+
+  store.autoBatchFired = true;
+  emit(
+    "exchange",
+    `auto-batch (90%): ${pending.length} accumulated offer(s) = ${pendingTokens} TOKENX + ${campaign.tokensSold} sold ` +
+      `>= threshold90 ${campaign.threshold90} — executing the batch series (no manual button)`,
+  );
+  try {
+    return await exchangeAll();
+  } catch (e) {
+    store.autoBatchFired = false; // failed — let the next accumulation retry
+    throw e;
+  }
+}
+
 /** imbalances for two colors in a segment (mirrors gate.ts checkSeg). */
 export function checkImbalances(
   unprovenTx: any,

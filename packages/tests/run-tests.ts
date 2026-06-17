@@ -60,12 +60,18 @@ async function main(): Promise<void> {
     // multi-batch crossing 90% → lock; the pre-90% gate (negative) + cancel; and the
     // two withdraw modes (released drains, frozen/pump.fun rejects).
     console.log("\n--- Phase C: Operator lifecycle (multi-user, multi-batch) ---\n");
-    const { multiBatchLifecycleTest, gateAndCancelTest, withdrawReleasedTest, withdrawFrozenTest } =
-      await import("./stm/lifecycle.test.ts");
+    const {
+      multiBatchLifecycleTest,
+      gateAndCancelTest,
+      withdrawReleasedTest,
+      withdrawFrozenTest,
+      autoBatchTriggerTest,
+    } = await import("./stm/lifecycle.test.ts");
     await multiBatchLifecycleTest();
     await gateAndCancelTest();
     await withdrawReleasedTest();
     await withdrawFrozenTest();
+    await autoBatchTriggerTest();
 
     printSummary();
   } catch (e) {

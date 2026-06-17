@@ -220,3 +220,44 @@ export async function withdrawFrozenTest(): Promise<void> {
     }
   });
 }
+
+/**
+ * Auto-batch at 90% (lifecycle step D) — the documented replacement for the manual
+ * "Start 90% flow" button. The operator ACCUMULATES pending offers; autoBatchIfReady()
+ * fires the batch series automatically once the accumulation reaches >= threshold90,
+ * and is a no-op below it (and idempotent after firing).
+ *   target 5 → threshold90 4. Accumulate 3 (< 4) → no fire; accumulate +1 (= 4) → fire
+ *   one batch (sold 4, still OPEN at <100% so self-serve takes it the rest of the way).
+ */
+export async function autoBatchTriggerTest(): Promise<void> {
+  const { op, providers } = await bootOperator();
+  const { autoBatchIfReady } = await import("../../operator/src/exchange.ts");
+
+  const { contractAddress } = await op.redeploy({ price: PRICE, target: 5n, nightReleased: true, tokenName: "AutoBatch" });
+
+  // Accumulate 3 pending (< threshold90 4) — the trigger must NOT fire.
+  await op.createAndFundBuyers(3, 1, 1, PRICE);
+  await op.buildOffers();
+  await waitForBalancer();
+  await assert("auto-batch: below 90% accumulated → does NOT fire (nothing applied)", async () => {
+    const ran = await autoBatchIfReady();
+    const c = await op.readOnChainCampaign(providers, contractAddress);
+    return ran === null && !!c && c.tokensSold === 0n && c.exchangeCount === 0n && c.status === 0;
+  });
+
+  // Accumulate 1 more (total 4 = threshold90) — the trigger fires the batch series; the
+  // sale crosses 90% but stays OPEN (4 < target 5 → self-serve phase, not locked).
+  await op.createAndFundBuyers(1, 1, 1, PRICE);
+  await op.buildOffers();
+  await assert("auto-batch: 90% accumulated → fires the batch (sold reaches threshold90, still open)", async () => {
+    const ran = await autoBatchIfReady();
+    const c = await op.readOnChainCampaign(providers, contractAddress);
+    return Array.isArray(ran) && ran.length === 1 && !!c && c.tokensSold === 4n && c.exchangeCount === 1n && c.status === 0;
+  });
+
+  // Idempotent: a second call after the series ran is a no-op (fires exactly once).
+  await assert("auto-batch: idempotent — does not re-fire after the series ran", async () => {
+    const ran = await autoBatchIfReady();
+    return ran === null;
+  });
+}

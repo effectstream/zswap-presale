@@ -44,7 +44,7 @@ import {
   initFunderPool,
 } from "./wallet-manager.ts";
 import { buildOffers } from "./offer-builder.ts";
-import { exchangeAll } from "./exchange.ts";
+import { exchangeAll, autoBatchIfReady } from "./exchange.ts";
 import { cancelAll } from "./cancel.ts";
 import { withdraw } from "./withdraw.ts";
 import { redeploy } from "./deploy.ts";
@@ -305,6 +305,12 @@ app.post("/api/offers/build", async (req, reply) => {
   try {
     const offers = await buildOffers(walletIds);
     send(reply, 200, { offers });
+    // Lifecycle D: if the accumulated pending offers now reach 90%, auto-run the batch
+    // series in the BACKGROUND (serialized so it can't race the master wallet's coins).
+    // The manual /api/exchange stays as an operator override. Progress streams over SSE.
+    serialize(() => autoBatchIfReady()).catch((e) =>
+      emit("error", `auto-batch failed: ${e instanceof Error ? e.message : e}`),
+    );
   } catch (e) {
     handleError(reply, e, "offers/build");
   }

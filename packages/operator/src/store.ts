@@ -113,6 +113,8 @@ class Store {
   master: WalletRecord | null = null;
   /** true once the funder pool has been seeded at startup */
   funderPoolReady = false;
+  /** true once the 90% auto-batch has fired for the CURRENT deploy (idempotent — fire once) */
+  autoBatchFired = false;
 
   nextWalletId(): string {
     return `w${++this.#wid}`;
@@ -157,6 +159,7 @@ class Store {
     this.withdrawals = [];
     this.campaign = null;
     this.secrets = null;
+    this.autoBatchFired = false;
     // stop + drop buyer wallets; keep master AND the funder pool (both long-lived).
     this.wallets = new Map(
       [...this.wallets.entries()].filter(([, w]) => w.role === "master" || w.role === "funder"),
