@@ -105,13 +105,22 @@ export function useBuyer(state: HarnessState | null, refresh: () => void, target
       setError(null);
       setDone(null);
       try {
-        // The connected wallet builds + proves + submits its own exchange (gate-free /
-        // post-90%). Pre-90% gated sales aren't self-servable — the BuyBox disables the
-        // button for those, so we only reach here when the sale accepts direct buys.
-        const r = (await client.buy(qty, targetContract)) as { txHash?: string; tokens?: string } | undefined;
-        // The buy returns the persistent wallet's TOKENX balance for this contract.
-        if (r?.tokens !== undefined) setHeldTokens(Number(r.tokens));
-        setDone(`Bought ${qty.toLocaleString()} ${ticker}${r?.txHash ? ` — tx ${r.txHash.slice(0, 10)}…` : ""}`);
+        const buyable = campaign.threshold90 === 0 || campaign.tokensSold >= campaign.threshold90;
+        if (buyable) {
+          // Gate-free / post-90%: the connected wallet builds + proves + submits its OWN
+          // exchange directly — it executes immediately.
+          const r = (await client.buy(qty, targetContract)) as { txHash?: string; tokens?: string } | undefined;
+          // The buy returns the persistent wallet's TOKENX balance for this contract.
+          if (r?.tokens !== undefined) setHeldTokens(Number(r.tokens));
+          setDone(`Bought ${qty.toLocaleString()} ${ticker}${r?.txHash ? ` — tx ${r.txHash.slice(0, 10)}…` : ""}`);
+        } else {
+          // Pre-90% gated: the buyer can't self-serve (the gate needs the intermediary
+          // secret), so build + prove their OWN offer and POST it. The operator merges it
+          // into the gated exchange and settles it once the sale reaches 90%.
+          if (!client.postOffer) throw new Error("committing offers isn't supported in this mode");
+          await client.postOffer(qty, targetContract);
+          setDone(`Committed ${qty.toLocaleString()} ${ticker} — settles when the sale reaches 90%`);
+        }
         refresh();
       } catch (e) {
         setError(msg(e));

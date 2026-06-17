@@ -96,6 +96,36 @@ async function clientExchange(totalToken: bigint, contractAddress?: string): Pro
   };
 }
 
+/** Pre-90% (gated) buyer commit: the persistent browser wallet builds + proves its OWN
+    unbalanced NIGHT→TOKENX offer (with change) and POSTs the serialized proven bytes to
+    the operator (POST /api/offers). The operator merges it into the gated `exchange` at
+    the 90% batch. The buyer spends from its faucet-funded NIGHT; it never holds the
+    intermediary secret. */
+async function clientPostOffer(totalToken: bigint, contractAddress?: string): Promise<{
+  offerId: string;
+  tokens: string;
+  night: string;
+  shieldedAddress?: string;
+}> {
+  const { fetchMidnightConfig, readContractLedger, buildBuyerOffer } = await import("@midnight-preorder/engine/browser");
+  const { getWallet } = await import("./walletStore");
+  const cfg = await fetchMidnightConfig(contractAddress);
+  const ledger = await readContractLedger(cfg);
+  const price = BigInt(ledger?.price ?? "0");
+  const totalNight = price * totalToken;
+
+  const wallet = await getWallet(cfg);
+  const { provenTxHex, shieldedAddress } = await buildBuyerOffer(wallet, cfg, totalToken, totalNight);
+  const res = await fetch("/api/offers", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ tokens: Number(totalToken), provenTx: provenTxHex, buyerAddress: shieldedAddress }),
+  });
+  const text = await res.text();
+  if (!res.ok) throw new Error(`POST /api/offers ${res.status}: ${text.slice(0, 300)}`);
+  return { ...(JSON.parse(text) as { offerId: string; tokens: string; night: string }), shieldedAddress };
+}
+
 export const presaleClient: PresaleClient = {
   async getState(signal): Promise<HarnessState> {
     let campaign: Campaign | null = null;
@@ -155,6 +185,13 @@ export const presaleClient: PresaleClient = {
       the given contract (defaults to the boot contract). */
   async buy(qty: number, contractAddress?: string): Promise<unknown> {
     return clientExchange(BigInt(qty), contractAddress);
+  },
+
+  /** Buyer commit (pre-90% gated): build + prove the buyer's OWN offer client-side and
+      POST the serialized bytes to the operator, which accumulates it and merges it into
+      the gated exchange at the 90% batch. */
+  async postOffer(qty: number, contractAddress?: string): Promise<unknown> {
+    return clientPostOffer(BigInt(qty), contractAddress);
   },
 
   /** Signal/diagnostic alias of buy (used by headless probes). */

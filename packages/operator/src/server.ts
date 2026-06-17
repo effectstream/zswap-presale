@@ -45,6 +45,7 @@ import {
 } from "./wallet-manager.ts";
 import { buildOffers } from "./offer-builder.ts";
 import { exchangeAll, autoBatchIfReady } from "./exchange.ts";
+import { validatePostedOffer } from "./real-buyer.ts";
 import { cancelAll } from "./cancel.ts";
 import { withdraw } from "./withdraw.ts";
 import { redeploy } from "./deploy.ts";
@@ -313,6 +314,45 @@ app.post("/api/offers/build", async (req, reply) => {
     );
   } catch (e) {
     handleError(reply, e, "offers/build");
+  }
+});
+
+// ────────────────────────────────────────────────────────────────────────────
+// POST /api/offers {tokens, provenTx (hex), buyerAddress?} — a REAL buyer POSTs the
+// PROVEN, serialized ("unbound") offer they built + proved client-side. The operator
+// validates (deserialize + price + segment-0 deltas; full proof verification deferred)
+// and ACCUMULATES it as a pending exchange offer carrying the proven bytes. Crossing
+// 90% auto-fires the batch (the operator merges the proven offers into the gated call).
+// ────────────────────────────────────────────────────────────────────────────
+app.post("/api/offers", async (req, reply) => {
+  const body = (req.body as any) ?? {};
+  const tokens = BigInt(body.tokens ?? 0);
+  const provenHex = String(body.provenTx ?? "").replace(/^0x/, "");
+  const buyerAddress = typeof body.buyerAddress === "string" ? body.buyerAddress : undefined;
+  if (tokens <= 0n) return send(reply, 400, { error: "tokens must be > 0" });
+  if (!/^[0-9a-fA-F]+$/.test(provenHex) || provenHex.length < 2) {
+    return send(reply, 400, { error: "provenTx (hex) required" });
+  }
+  try {
+    const providers = await getMasterProviders();
+    const campaign = await readOnChainCampaign(providers, store.contractAddress);
+    if (!campaign) throw new Error("could not read on-chain campaign");
+    if (campaign.status !== 0) throw new Error(`sale status is ${campaign.status} (not open)`);
+    const night = campaign.price * tokens; // operator-authoritative (not trusted from the body)
+    const provenTx = new Uint8Array(Buffer.from(provenHex, "hex"));
+    validatePostedOffer(provenTx, tokens, night, store.contractAddress);
+
+    const id = store.nextOfferId();
+    store.offers.set(id, { id, walletId: `posted-${id}`, tokens, night, kind: "exchange", status: "pending", provenTx, buyerAddress });
+    emit("offer", `accepted POSTed buyer offer ${id} (${tokens} TOKENX, ${night} NIGHT)${buyerAddress ? ` from ${buyerAddress.slice(0, 16)}…` : ""}`, { offerId: id });
+    send(reply, 200, { offerId: id, tokens, night });
+
+    // Auto-batch (lifecycle D): the accumulation may now cross 90% → run the batch series.
+    serialize(() => autoBatchIfReady()).catch((e) =>
+      emit("error", `auto-batch failed: ${e instanceof Error ? e.message : e}`),
+    );
+  } catch (e) {
+    handleError(reply, e, "offers");
   }
 });
 

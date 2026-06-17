@@ -202,10 +202,12 @@ function PresaleDetail({
   const n = Math.floor(parseFloat(qty.replace(/,/g, "")) || 0);
   const cost = n * price;
   const tooMany = n > remaining;
-  const canBuy = buyable && !locked && n > 0 && !tooMany && !buyer.busy;
+  // Pre-90% gated sales are now actionable too: the buyer COMMITS a proved offer the
+  // operator settles at the 90% batch (it can't self-serve, but it can post).
+  const canAct = !locked && n > 0 && !tooMany && !buyer.busy;
 
   async function submit() {
-    if (!canBuy) return;
+    if (!canAct) return;
     await buyer.prepurchase(n);
     setQty("");
   }
@@ -213,7 +215,7 @@ function PresaleDetail({
   const buyLabel = locked
     ? "Sale locked"
     : !buyable
-      ? "Awaiting 90% batch"
+      ? "Commit · settles at 90%"
       : "Buy · shielded ZSwap";
 
   return (
@@ -309,10 +311,10 @@ function PresaleDetail({
 
         <button
           type="button"
-          className={`zs-btn zs-btn--block${canBuy ? " zs-btn--primary" : ""}`}
+          className={`zs-btn zs-btn--block${canAct ? " zs-btn--primary" : ""}`}
           style={{ marginTop: 12 }}
           onClick={() => void submit()}
-          disabled={!canBuy}
+          disabled={!canAct}
         >
           <Icon.shield /> {buyer.busy ? "Working…" : buyLabel}
         </button>
@@ -326,7 +328,7 @@ function PresaleDetail({
 
         <div className="buy__note">
           {!buyable
-            ? `Direct buys open at 90%. Until then this gated sale settles via the operator's batch (it holds the intermediary secret).`
+            ? `Pre-90%: your NIGHT→${meta.ticker} offer is built + proved in your browser and committed to the operator — it settles automatically once the sale reaches 90% (the operator holds the intermediary secret; you never do).`
             : `Your NIGHT→${meta.ticker} ZSwap is built, proved and submitted in your browser — it executes immediately.`}
         </div>
       </div>

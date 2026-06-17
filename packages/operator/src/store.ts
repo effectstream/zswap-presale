@@ -45,6 +45,15 @@ export interface OfferRecord {
   /** the proven/assembled buyer legs, kept until folded into a batch */
   // deno-lint-ignore no-explicit-any
   legs?: any;
+  /**
+   * REAL buyer offers (POSTed via /api/offers): the serialized PROVEN ("unbound")
+   * buyer tx. When present the batch MERGES this proven offer in (the buyer proved
+   * their own spend); when absent the offer is operator-simulated (the operator builds
+   * + proves the buyer legs from a wallet it owns). See exchange.ts.
+   */
+  provenTx?: Uint8Array;
+  /** buyer's human-readable shielded address (POSTed offers — for display/holdings) */
+  buyerAddress?: string;
 }
 
 /** A batch `exchange` applied on-chain (NIGHT → TOKENX). */

@@ -50,6 +50,67 @@ async function submitViaBalancer(provenTx: any): Promise<string> {
   return out.transactionHash ?? "(submitted via balancer)";
 }
 
+/**
+ * Pre-90% (gated) path: build + prove the buyer's OWN unbalanced NIGHT→TOKENX offer
+ * client-side — NIGHT input (any coin >= cost) + self-addressed TOKENX output + NIGHT
+ * change, NO contract call — and return the serialized PROVEN ("unbound") tx as hex,
+ * ready to POST to the operator (POST /api/offers). The operator merges it into the
+ * gated `exchange` it proves with the intermediary secret (it holds the secret; the
+ * buyer never does), settling the buyer at the 90% batch. The proven offer round-trips
+ * via Transaction.deserialize("signature","proof","pre-binding",…) on the operator.
+ */
+export async function buildBuyerOffer(
+  wallet: ConnectedWallet,
+  cfg: MidnightConfig,
+  totalToken: bigint,
+  totalNight: bigint,
+): Promise<{ provenTxHex: string; shieldedAddress: string | undefined; imbalances: { night: string; token: string } }> {
+  const providers = buildBrowserProviders(wallet, cfg);
+  const TOKENX_COLOR = tokenXColor(cfg.contractAddress);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const wr = wallet.walletResult as any;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const facade = wallet.walletFacade as any;
+
+  let coinSel;
+  try {
+    coinSel = await findCoinAtLeast(facade, NIGHT_COLOR, totalNight);
+  } catch {
+    throw new Error(`Insufficient NIGHT to commit (need ${totalNight}). Fund your wallet from the Faucet tab.`);
+  }
+  const { localState, coin } = coinSel;
+  const coinValue = coin.value as bigint;
+  const [, nightInput] = localState.spend(wr.zswapSecretKeys, coin, SEGMENT);
+  const nightInputOffer = ZswapOffer.fromInput(nightInput, NIGHT_COLOR, coinValue);
+  const wantCoin = createShieldedCoinInfo(TOKENX_COLOR, totalToken);
+  const tokenOutput = ZswapOutput.new(wantCoin, SEGMENT, wr.zswapSecretKeys.coinPublicKey, wr.zswapSecretKeys.encryptionPublicKey);
+  const tokenOutputOffer = ZswapOffer.fromOutput(tokenOutput, TOKENX_COLOR, totalToken);
+  let buyerLegs = nightInputOffer.merge(tokenOutputOffer);
+  const change = coinValue - totalNight;
+  if (change > 0n) {
+    const changeCoin = createShieldedCoinInfo(NIGHT_COLOR, change);
+    const changeOutput = ZswapOutput.new(changeCoin, SEGMENT, wr.zswapSecretKeys.coinPublicKey, wr.zswapSecretKeys.encryptionPublicKey);
+    buyerLegs = buyerLegs.merge(ZswapOffer.fromOutput(changeOutput, NIGHT_COLOR, change));
+  }
+
+  // A bare offer transaction (no contract call) — unbalanced alone; nets once the
+  // operator merges it with the contract's `exchange`. Confirm the buyer's own deltas:
+  // NIGHT surplus +totalNight (input net of change), TOKENX deficit -totalToken.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const unproven: any = Transaction.fromParts("undeployed", buyerLegs, undefined, undefined);
+  const seg = checkImbalances(unproven, SEGMENT, NIGHT_COLOR, TOKENX_COLOR);
+  if (seg.a !== totalNight) throw new Error(`buyer NIGHT delta ${seg.a} != +${totalNight}`);
+  if (seg.b !== -totalToken) throw new Error(`buyer TOKENX delta ${seg.b} != -${totalToken}`);
+
+  const proven = await providers.proofProvider.proveTx(unproven);
+  const hex = Array.from(proven.serialize() as Uint8Array, (x: number) => x.toString(16).padStart(2, "0")).join("");
+  return {
+    provenTxHex: hex,
+    shieldedAddress: wallet.shieldedAddressBech32 ?? wallet.shieldedAddress,
+    imbalances: { night: seg.a.toString(), token: seg.b.toString() },
+  };
+}
+
 /** Build + prove + submit a single-buyer NIGHT→TOKENX exchange, client-side. */
 export async function buildProveSubmitExchange(
   wallet: ConnectedWallet,

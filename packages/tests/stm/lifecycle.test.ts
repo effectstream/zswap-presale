@@ -261,3 +261,45 @@ export async function autoBatchTriggerTest(): Promise<void> {
     return ran === null;
   });
 }
+
+/**
+ * Posted real-buyer offer through the PRODUCTION batch path. The buyer proves their own
+ * offer (client-side), the operator validates it (the POST path) and accumulates it as a
+ * pending offer carrying the proven bytes; exchangeAll then runs the DUAL-MODE batch —
+ * it proves the gated exchange call and MERGES the POSTed proven offer (no operator-built
+ * legs) — settling the real buyer in the gated region.
+ */
+export async function postedOfferBatchTest(): Promise<void> {
+  const { op, providers } = await bootOperator();
+  const { buildProvenBuyerOffer, validatePostedOffer } = await import("../../operator/src/real-buyer.ts");
+  const { store } = await import("../../operator/src/store.ts");
+  const { readShieldedBalance, tokenXColor, waitForShieldedSync } = await import("../../operator/src/midnight.ts");
+
+  const { contractAddress } = await op.redeploy({ price: PRICE, target: 10n, nightReleased: true, tokenName: "Posted" });
+  const [buyer] = await op.createAndFundBuyers(1, 1, 1, PRICE);
+  await waitForBalancer();
+
+  // BUYER side: prove their own offer client-side; the operator validates it (the POST).
+  const provenTx = await buildProvenBuyerOffer(buyer, 1n, PRICE, contractAddress);
+  await assert("posted-offer: validates (deserialize + price + segment-0 deltas)", async () => {
+    validatePostedOffer(provenTx, 1n, PRICE, contractAddress); // throws on a bad offer
+    return provenTx instanceof Uint8Array && provenTx.length > 0;
+  });
+
+  // Accumulate it as a pending exchange offer carrying the proven bytes (what /api/offers does).
+  const id = store.nextOfferId();
+  store.offers.set(id, { id, walletId: `posted-${id}`, tokens: 1n, night: PRICE, kind: "exchange", status: "pending", provenTx });
+
+  // exchangeAll → DUAL-MODE batch: proves the gated exchange + MERGES the POSTed proven offer.
+  await assert("posted-offer: dual-mode exchangeAll merges the POSTed proven offer → settled", async () => {
+    const batches = await op.exchangeAll();
+    const c = await op.readOnChainCampaign(providers, contractAddress);
+    return batches.length === 1 && !!c && c.tokensSold === 1n && c.exchangeCount === 1n && c.status === 0;
+  });
+
+  await assert("posted-offer: buyer received 1 TOKENX on-chain", async () => {
+    const w = buyer.handle.result.wallet;
+    await waitForShieldedSync(w);
+    return (await readShieldedBalance(w, tokenXColor(contractAddress))) === 1n;
+  });
+}

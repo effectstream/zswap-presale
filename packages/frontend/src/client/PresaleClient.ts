@@ -68,4 +68,9 @@ export interface PresaleClient {
       `contractAddress` (defaults to the boot contract when omitted). Gate-free /
       post-90% only; pre-90% gated sales settle via the operator batch. */
   buy(qty: number, contractAddress?: string): Promise<unknown>;
+  /** Buyer commit (pre-90% gated): build + prove the buyer's OWN unbalanced offer
+      client-side and POST it to the operator (POST /api/offers). The operator merges it
+      into the gated `exchange` at the 90% batch — the buyer never holds the secret.
+      Chain mode only. */
+  postOffer?(qty: number, contractAddress?: string): Promise<unknown>;
 }

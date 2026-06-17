@@ -208,8 +208,17 @@ async function exchangeOneBatch(
     exchangeIntent,
   );
 
-  // ── Build EACH buyer's legs and FOLD into the GUARANTEED offer (seg 0) ──
+  // ── Buyer legs (dual-mode) ──────────────────────────────────────────────────
+  // SIM offers (operator-owned wallets): build NIGHT-input + self-TOKENX-output legs
+  // UNPROVEN and fold them into the exchange call's GUARANTEED offer — they're proved
+  // together with the call below. POSTed real-buyer offers (o.provenTx) carry their OWN
+  // proof (the buyer proved their own spend client-side); they merge AFTER proving.
+  const postedProvenTxs: Uint8Array[] = [];
   for (const o of batch) {
+    if (o.provenTx) {
+      postedProvenTxs.push(o.provenTx);
+      continue;
+    }
     const rec = store.walletById(o.walletId);
     if (!rec) throw new Error(`unknown wallet ${o.walletId}`);
     const w = rec.handle.result.wallet;
@@ -233,19 +242,32 @@ async function exchangeOneBatch(
       : buyerLegs;
   }
 
+  // ── Prove the exchange call (+ any SIM legs), then MERGE the POSTed proven offers ──
+  emit("exchange", "proving combined exchange tx…");
+  let merged: any = await providers.proofProvider.proveTx(exchangeUnproven);
+  for (const raw of postedProvenTxs) merged = merged.merge(deserializeProvenBuyerOffer(raw));
+  if (postedProvenTxs.length) {
+    emit("exchange", `merged ${postedProvenTxs.length} POSTed proven buyer offer(s) into the exchange`);
+  }
+
   // ── Pre-flight: NIGHT and TOKENX must BOTH net to 0 in segment 0 (H1) ──
-  const seg = checkImbalances(exchangeUnproven, SEGMENT, NIGHT_COLOR, TOKENX_COLOR);
+  // Checked on the MERGED tx so it covers both SIM legs and POSTed proven offers.
+  const seg = checkImbalances(merged, SEGMENT, NIGHT_COLOR, TOKENX_COLOR);
   emit("exchange", `imbalances(seg 0): NIGHT=${seg.a}, TOKENX=${seg.b}`);
   if (seg.a !== 0n) throw new Error(`NIGHT does not net to 0 in segment 0 (got ${seg.a})`);
   if (seg.b !== 0n) throw new Error(`TOKENX does not net to 0 in segment 0 (got ${seg.b})`);
 
-  // ── Prove (intermediary), then forward to the balancing batcher (it pays DUST + submits) ──
-  emit("exchange", "proving combined exchange tx…");
-  const merged = await providers.proofProvider.proveTx(exchangeUnproven);
+  // ── Forward to the balancing batcher (it pays DUST + submits) ──
   emit("exchange", "combined tx proven; forwarding to the balancing batcher (DUST + submit)…");
   const blockHash = await submitViaBalancer(merged);
   emit("exchange", `EXCHANGE SUBMITTED via balancer: ${blockHash}`, { blockHash });
   return blockHash;
+}
+
+/** Deserialize a proven, "unbound" buyer offer from POSTed bytes (the markers the
+ *  balancing adapter uses for an unbound, proven tx). */
+export function deserializeProvenBuyerOffer(raw: Uint8Array): any {
+  return (Transaction as any).deserialize("signature", "proof", "pre-binding", raw);
 }
 
 /**

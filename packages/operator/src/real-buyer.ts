@@ -41,7 +41,7 @@ import {
   type UnprovenOffer,
 } from "./midnight.ts";
 import { getMasterProviders } from "./wallet-manager.ts";
-import { checkImbalances } from "./exchange.ts";
+import { checkImbalances, deserializeProvenBuyerOffer } from "./exchange.ts";
 
 /**
  * BUYER side (would run in the browser). Build the buyer's unbalanced NIGHT→TOKENX
@@ -85,10 +85,30 @@ export async function buildProvenBuyerOffer(
   return proven.serialize() as Uint8Array;
 }
 
-/** Deserialize a proven, "unbound" buyer tx from the POSTed bytes (same markers the
- *  balancing adapter uses). */
-export function deserializeProvenBuyerOffer(raw: Uint8Array): any {
-  return (Transaction as any).deserialize("signature", "proof", "pre-binding", raw);
+/**
+ * Validate a POSTed proven buyer offer before accumulating it. Does the tractable
+ * checks: it deserializes (a malformed / non-proven blob throws), the claimed
+ * NIGHT == price·tokens, and the offer's OWN segment-0 deltas are exactly
+ * { NIGHT: +night, TOKENX: -tokens } — i.e. the proven offer really spends `night`
+ * NIGHT and takes `tokens` TOKENX of THIS contract's color, matching the metadata.
+ *
+ * Full cryptographic proof verification (wellFormed against live ledger state) is
+ * DEFERRED — that's the "hard topic". A bad offer still can't settle: the merged
+ * exchange tx is re-checked for net-zero before submit and the node verifies every
+ * proof at apply time, so an invalid offer is rejected on-chain, not silently banked.
+ */
+export function validatePostedOffer(
+  provenTx: Uint8Array,
+  tokens: bigint,
+  night: bigint,
+  contractAddress: string,
+): void {
+  if (tokens <= 0n) throw new Error("tokens must be > 0");
+  const tx = deserializeProvenBuyerOffer(provenTx); // throws on a malformed / wrong-stage blob
+  const TOKENX_COLOR: RawTokenType = tokenXColor(contractAddress);
+  const seg = checkImbalances(tx, SEGMENT, NIGHT_COLOR, TOKENX_COLOR);
+  if (seg.a !== night) throw new Error(`offer NIGHT delta ${seg.a} != expected +${night} (price·tokens)`);
+  if (seg.b !== -tokens) throw new Error(`offer TOKENX delta ${seg.b} != expected -${tokens}`);
 }
 
 export interface RealBuyerResult {
