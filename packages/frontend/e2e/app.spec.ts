@@ -1,25 +1,24 @@
 import { test, expect, type Page } from "@playwright/test";
 
 /**
- * Headless-browser tests for the redesigned buyer-first presale page, driven against
- * the LIVE stack (`bun run dev`: midnight node/indexer/proof + the harness intermediary
- * on :3340 + the balancing-adapter batcher on :3334 + this dashboard on :10599).
+ * Headless-browser tests for the buyer-first presale page, driven against the LIVE stack
+ * (`bun run dev`: midnight node/indexer/proof + the operator/intermediary on :3340 + the
+ * balancing-adapter batcher on :3334 + this dashboard on :10599). The dashboard proxies
+ * /api → the operator and /sync → the sync-node, so the tests use those relative paths.
  *
- *  1. Structure — fast, read-only (the Explore detail/buy panel, status badge, logs drawer).
- *  2. Buyer path — prepurchase tickets → a committed holding appears.
- *  3. Operator lifecycle (released) — deploy + seed via the API, then drive the operator
- *     "Start 90% flow" and withdraw the vault — both inside the Explore panel's Advanced
- *     disclosures for the active contract.
- *  4. Locked (pump.fun) mode — withdraw stays disabled.
+ *  1. Structure — fast, read-only (the Explore detail/buy panel, status badge, logs drawer,
+ *     the contextual Advanced disclosures for the operator/withdraw controls).
+ *  2. Buyer path (chain-only) — connect a local wallet, faucet NIGHT, and self-serve a
+ *     real NIGHT→TOKENX ZSwap against a gate-free sale → "Bought".
+ *
+ * The operator lifecycle (90% batch → lock → withdraw, both NIGHT modes, cancel) is
+ * covered by the Node tests (packages/tests/stm/lifecycle.test.ts) on real on-chain state.
  *
  * The single buyer-facing view is Explore (default tab): a presale list + one merged
  * detail/prepurchase panel. Operator/test controls live behind contextual "Advanced"
  * disclosures, so the tests expand the relevant section first. Stable selectors kept:
- * the `.badge` status element (Open/Locked), the "Start 90% flow" and "Withdraw vault"
- * buttons, and "Connected".
+ * the `.badge` status element (Open/Locked), the Advanced summaries, and "Connected".
  */
-
-const HARNESS = "http://localhost:3340";
 
 /** Expand a contextual "Advanced" disclosure by its summary label. */
 async function openAdvanced(page: Page, label: string) {
@@ -75,79 +74,62 @@ test.describe("Presale page — structure & data contract", () => {
   });
 });
 
-// SKIPPED pending the chain-only e2e rewrite (Phase 5). These assume the removed
-// harness "commit" flow + that getState surfaces the harness's active contract +
-// pending offers. The chain-only buyer path is proven (gate-free in-browser buy →
-// "Bought") and will be re-encoded as a chain-only spec in Phase 5; the operator
-// lifecycle moves to Node tests against the operator service (Phase 2/5).
-test.describe.skip("Buyer path", () => {
-  test("prepurchase tickets → a committed holding appears", async ({ page }) => {
-    test.setTimeout(300_000);
-    const dep = await page.request.post(`${HARNESS}/api/deploy`, {
-      data: { price: 10, target: 100, nightReleased: true, tokenName: "ORANGE" },
-      timeout: 220_000,
-    });
-    expect(dep.ok(), `deploy: ${dep.status()}`).toBeTruthy();
-
-    await page.goto("/");
-    await expect(page.getByText("Connected").first()).toBeVisible({ timeout: 20_000 });
-
-    await page.getByLabel("Ticket quantity").fill("4");
-    await page.getByRole("button", { name: /shielded ZSwap/ }).click();
-    // Pre-90% the offer is committed (pending) — surfaced as a committed holding.
-    await expect(page.getByText(/Committed/).first()).toBeVisible({ timeout: 200_000 });
-  });
-});
-
-test.describe.skip("Operator lifecycle (released → batch → lock → withdraw)", () => {
-  test("Start-90%-flow drives the exchange to lock; the owner then withdraws", async ({ page }) => {
+// The operator lifecycle these two blocks used to drive end-to-end through the UI
+// ("Start 90% flow" → lock → withdraw; pump.fun withdraw-disabled) is now covered far
+// better by the Node lifecycle tests (packages/tests/stm/lifecycle.test.ts), which
+// assert on real on-chain state across a multi-batch series, cancel, and both withdraw
+// modes — so those e2e blocks are removed rather than rewritten. What remains here is
+// the one thing only a browser can prove: a buyer self-serving their own ZSwap.
+test.describe("Buyer path (chain-only)", () => {
+  test("connect a local wallet, faucet NIGHT, and buy a gate-free presale", async ({ page }) => {
     test.setTimeout(560_000);
-    const dep = await page.request.post(`${HARNESS}/api/deploy`, {
-      data: { price: 10, target: 6, nightReleased: true, tokenName: "MANGO" },
-      timeout: 220_000,
+
+    // A buyer can build + prove + submit their OWN NIGHT→TOKENX ZSwap in the browser
+    // only when the sale is gate-free (pre-90% gated sales hold the intermediary secret
+    // and settle via the operator batch — covered by the Node tests). target 1 →
+    // threshold90 0 → gate-free from the first block. Deploy via the operator API.
+    const dep = await page.request.post("/api/deploy", {
+      data: { price: 10, target: 1, nightReleased: true, tokenName: "ORANGE" },
+      timeout: 300_000,
     });
     expect(dep.ok(), `deploy: ${dep.status()}`).toBeTruthy();
-    const bat = await page.request.post(`${HARNESS}/api/wallets/batch`, {
-      data: { count: 2, minTickets: 3, maxTickets: 3 },
-      timeout: 290_000,
+    const { contractAddress } = (await dep.json()) as { contractAddress: string };
+    // The API deploy doesn't auto-track (only the UI deploy form does) — register it
+    // with the sync-node so it surfaces in the Explore list.
+    const trk = await page.request.post("/sync/api/contracts", {
+      data: { address: contractAddress },
+      timeout: 30_000,
     });
-    expect(bat.ok(), `wallets/batch: ${bat.status()}`).toBeTruthy();
-    const ob = await page.request.post(`${HARNESS}/api/offers/build`, { data: {}, timeout: 180_000 });
-    expect(ob.ok(), `offers/build: ${ob.status()}`).toBeTruthy();
+    expect(trk.ok(), `track: ${trk.status()}`).toBeTruthy();
 
     await page.goto("/");
     await expect(page.getByText("Connected").first()).toBeVisible({ timeout: 20_000 });
 
-    // Operator tools (inside the Explore panel's Advanced) → Start 90% flow.
-    await openAdvanced(page, "Operator tools");
-    await expect(page.getByText(/2 pending/).first()).toBeVisible({ timeout: 30_000 });
-    await page.getByRole("button", { name: "Start 90% flow" }).click();
-    // 6 sold == target 6 → sale locks.
-    await expect(page.locator(".badge").first()).toHaveText(/Locked/, { timeout: 220_000 });
+    // 1) Connect the local dev wallet (header). Bringing up the heavy wallet facade
+    //    takes a while — we confirm "connected" via the faucet button enabling below.
+    await page.getByRole("button", { name: "Connect wallet" }).click();
+    await page.getByRole("button", { name: "Local dev wallet" }).click();
 
-    // Sale settings (inside the Explore panel's Advanced) → Withdraw vault.
-    await openAdvanced(page, "Sale settings");
-    const wbtn = page.getByRole("button", { name: /Withdraw vault/ });
-    await expect(wbtn).toBeEnabled({ timeout: 30_000 });
-    await wbtn.click();
-    // Withdraw is a real ZK proof + submit; under a contended proof server it can run
-    // well past 200s (the client request itself allows 600s). Give the success text room.
-    await expect(page.getByText(/Withdrew .* NIGHT/)).toBeVisible({ timeout: 320_000 });
-  });
-});
+    // 2) Faucet NIGHT to the connected wallet (undeployed dev faucet). The fund button
+    //    is disabled until the wallet is connected, so its enabling = connected.
+    await page.getByRole("tab", { name: "Faucet" }).click();
+    const fundBtn = page.getByRole("button", { name: /Fund my wallet/ });
+    await expect(fundBtn).toBeEnabled({ timeout: 120_000 });
+    await fundBtn.click();
+    await expect(page.getByText(/Sent .* NIGHT|Funded . wallet balance/)).toBeVisible({ timeout: 30_000 });
+    // The success text fires on submit; give the faucet NIGHT time to land + sync into
+    // the browser wallet before the buy spends it (with change).
+    await page.waitForTimeout(30_000);
 
-test.describe.skip("Locked (pump.fun) mode", () => {
-  test("withdraw is disabled when NIGHT is locked", async ({ page }) => {
-    test.setTimeout(260_000);
-    const dep = await page.request.post(`${HARNESS}/api/deploy`, {
-      data: { price: 10, target: 6, nightReleased: false, tokenName: "PUMP" },
-      timeout: 220_000,
-    });
-    expect(dep.ok(), `deploy: ${dep.status()}`).toBeTruthy();
-    await page.goto("/");
-    await expect(page.getByText("Connected").first()).toBeVisible({ timeout: 20_000 });
-    await openAdvanced(page, "Sale settings");
-    await expect(page.getByRole("button", { name: /Withdraw vault/ })).toBeDisabled();
-    await expect(page.getByText(/pump\.fun mode/i)).toBeVisible();
+    // 3) Select the gate-free ORANGE sale in Explore and buy 1 ticket.
+    await page.getByRole("tab", { name: "Explore" }).click();
+    await page.locator(".explore__item").filter({ hasText: "ORANGE" }).first().click();
+    await page.getByLabel("Ticket quantity").fill("1");
+    const buyBtn = page.getByRole("button", { name: /shielded ZSwap/ });
+    await expect(buyBtn).toBeEnabled({ timeout: 30_000 });
+    await buyBtn.click();
+    // The buy is built, proved and submitted in the browser — give the ZK proof + block
+    // ample room (a contended proof server can push this well past 200s).
+    await expect(page.getByText(/Bought 1 ORANGE/)).toBeVisible({ timeout: 320_000 });
   });
 });
