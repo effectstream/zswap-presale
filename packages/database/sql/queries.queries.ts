@@ -307,3 +307,139 @@ const deleteTrackedContractIR: any = {"usedParamSet":{"contract_address":true},"
 export const deleteTrackedContract = new PreparedQuery<IDeleteTrackedContractParams,IDeleteTrackedContractResult>(deleteTrackedContractIR);
 
 
+/** 'InsertSpentNullifier' parameters type */
+export interface IInsertSpentNullifierParams {
+  height: NumberOrString;
+  nullifier: string;
+}
+
+/** 'InsertSpentNullifier' return type */
+export type IInsertSpentNullifierResult = void;
+
+/** 'InsertSpentNullifier' query type */
+export interface IInsertSpentNullifierQuery {
+  params: IInsertSpentNullifierParams;
+  result: IInsertSpentNullifierResult;
+}
+
+const insertSpentNullifierIR: any = {"usedParamSet":{"nullifier":true,"height":true},"params":[{"name":"nullifier","required":true,"transform":{"type":"scalar"},"locs":[{"a":57,"b":67}]},{"name":"height","required":true,"transform":{"type":"scalar"},"locs":[{"a":70,"b":77}]}],"statement":"INSERT INTO spent_nullifiers (nullifier, height)\nVALUES (:nullifier!, :height!)\nON CONFLICT (nullifier) DO NOTHING"};
+
+/**
+ * Query generated from SQL:
+ * ```
+ * INSERT INTO spent_nullifiers (nullifier, height)
+ * VALUES (:nullifier!, :height!)
+ * ON CONFLICT (nullifier) DO NOTHING
+ * ```
+ */
+export const insertSpentNullifier = new PreparedQuery<IInsertSpentNullifierParams,IInsertSpentNullifierResult>(insertSpentNullifierIR);
+
+
+/** 'IsNullifierSpent' parameters type */
+export interface IIsNullifierSpentParams {
+  nullifier: string;
+}
+
+/** 'IsNullifierSpent' return type */
+export interface IIsNullifierSpentResult {
+  nullifier: string;
+}
+
+/** 'IsNullifierSpent' query type */
+export interface IIsNullifierSpentQuery {
+  params: IIsNullifierSpentParams;
+  result: IIsNullifierSpentResult;
+}
+
+const isNullifierSpentIR: any = {"usedParamSet":{"nullifier":true},"params":[{"name":"nullifier","required":true,"transform":{"type":"scalar"},"locs":[{"a":57,"b":67}]}],"statement":"SELECT nullifier FROM spent_nullifiers WHERE nullifier = :nullifier! LIMIT 1"};
+
+/**
+ * Query generated from SQL:
+ * ```
+ * SELECT nullifier FROM spent_nullifiers WHERE nullifier = :nullifier! LIMIT 1
+ * ```
+ */
+export const isNullifierSpent = new PreparedQuery<IIsNullifierSpentParams,IIsNullifierSpentResult>(isNullifierSpentIR);
+
+
+/** 'UpsertKnownRoot' parameters type */
+export interface IUpsertKnownRootParams {
+  height: NumberOrString;
+  last_seen_ms: NumberOrString;
+  root: string;
+}
+
+/** 'UpsertKnownRoot' return type */
+export type IUpsertKnownRootResult = void;
+
+/** 'UpsertKnownRoot' query type */
+export interface IUpsertKnownRootQuery {
+  params: IUpsertKnownRootParams;
+  result: IUpsertKnownRootResult;
+}
+
+const upsertKnownRootIR: any = {"usedParamSet":{"root":true,"height":true,"last_seen_ms":true},"params":[{"name":"root","required":true,"transform":{"type":"scalar"},"locs":[{"a":61,"b":66}]},{"name":"height","required":true,"transform":{"type":"scalar"},"locs":[{"a":69,"b":76}]},{"name":"last_seen_ms","required":true,"transform":{"type":"scalar"},"locs":[{"a":79,"b":92}]}],"statement":"INSERT INTO known_roots (root, height, last_seen_ms)\nVALUES (:root!, :height!, :last_seen_ms!)\nON CONFLICT (root) DO UPDATE SET last_seen_ms = EXCLUDED.last_seen_ms, height = EXCLUDED.height"};
+
+/**
+ * Query generated from SQL:
+ * ```
+ * INSERT INTO known_roots (root, height, last_seen_ms)
+ * VALUES (:root!, :height!, :last_seen_ms!)
+ * ON CONFLICT (root) DO UPDATE SET last_seen_ms = EXCLUDED.last_seen_ms, height = EXCLUDED.height
+ * ```
+ */
+export const upsertKnownRoot = new PreparedQuery<IUpsertKnownRootParams,IUpsertKnownRootResult>(upsertKnownRootIR);
+
+
+/** 'IsKnownRoot' parameters type */
+export interface IIsKnownRootParams {
+  root: string;
+}
+
+/** 'IsKnownRoot' return type */
+export interface IIsKnownRootResult {
+  root: string;
+}
+
+/** 'IsKnownRoot' query type */
+export interface IIsKnownRootQuery {
+  params: IIsKnownRootParams;
+  result: IIsKnownRootResult;
+}
+
+const isKnownRootIR: any = {"usedParamSet":{"root":true},"params":[{"name":"root","required":true,"transform":{"type":"scalar"},"locs":[{"a":42,"b":47}]}],"statement":"SELECT root FROM known_roots WHERE root = :root! LIMIT 1"};
+
+/**
+ * Query generated from SQL:
+ * ```
+ * SELECT root FROM known_roots WHERE root = :root! LIMIT 1
+ * ```
+ */
+export const isKnownRoot = new PreparedQuery<IIsKnownRootParams,IIsKnownRootResult>(isKnownRootIR);
+
+
+/** 'PruneKnownRoots' parameters type */
+export interface IPruneKnownRootsParams {
+  cutoff_ms: NumberOrString;
+}
+
+/** 'PruneKnownRoots' return type */
+export type IPruneKnownRootsResult = void;
+
+/** 'PruneKnownRoots' query type */
+export interface IPruneKnownRootsQuery {
+  params: IPruneKnownRootsParams;
+  result: IPruneKnownRootsResult;
+}
+
+const pruneKnownRootsIR: any = {"usedParamSet":{"cutoff_ms":true},"params":[{"name":"cutoff_ms","required":true,"transform":{"type":"scalar"},"locs":[{"a":45,"b":55}]}],"statement":"DELETE FROM known_roots WHERE last_seen_ms < :cutoff_ms!"};
+
+/**
+ * Query generated from SQL:
+ * ```
+ * DELETE FROM known_roots WHERE last_seen_ms < :cutoff_ms!
+ * ```
+ */
+export const pruneKnownRoots = new PreparedQuery<IPruneKnownRootsParams,IPruneKnownRootsResult>(pruneKnownRootsIR);
+
+

@@ -6,6 +6,8 @@ import {
   getExchanges,
   upsertCampaign,
   insertTrackedContract,
+  isNullifierSpent,
+  isKnownRoot,
 } from "@midnight-preorder/database";
 
 import { midnightContract } from "./env.ts";
@@ -13,6 +15,7 @@ import { midnightNetworkConfig } from "@effectstream/midnight-contracts/midnight
 import { eventBus, emitAppEvent } from "./event-bus.ts";
 import { readCampaignFor, campaignUpsertParams } from "./contract-reader.ts";
 import { startTrackedContractsPoller } from "./poller.ts";
+import { startKnownRootsPoller } from "./known-roots.ts";
 
 // All routes are GET-only — every write to the DB happens in the state machine
 // (deterministic replay). The owner/operator service (packages/batcher) is what
@@ -84,8 +87,27 @@ export const apiRouter: StartConfigApiRouter = async function (
     };
   });
 
+  // ── Phase 4B liveness lookups (the offer validator queries these) ──
+  // GET /api/liveness/nullifier?n=<hex> — is this shielded nullifier already spent on chain?
+  server.get("/api/liveness/nullifier", async (request: any) => {
+    const n = String((request?.query ?? {}).n ?? "").replace(/^0x/i, "").toLowerCase();
+    if (!n) return { spent: false };
+    const rows = await isNullifierSpent.run({ nullifier: n }, dbConn);
+    return { spent: rows.length > 0 };
+  });
+
+  // GET /api/liveness/root?root=<hex> — is this merkle root a known recent chain root?
+  server.get("/api/liveness/root", async (request: any) => {
+    const root = String((request?.query ?? {}).root ?? "").replace(/^0x/i, "").toLowerCase();
+    if (!root) return { known: false };
+    const rows = await isKnownRoot.run({ root }, dbConn);
+    return { known: rows.length > 0 };
+  });
+
   // Refresh user-tracked contracts on an interval (the boot contract uses the STM).
   startTrackedContractsPoller(dbConn);
+  // Maintain the windowed known_roots set from the indexer (Phase 4B root-known liveness).
+  startKnownRootsPoller(dbConn);
 
   // GET /api/events — SSE stream of settlement/campaign lifecycle events.
   server.get("/api/events", async (request: any, reply: any) => {

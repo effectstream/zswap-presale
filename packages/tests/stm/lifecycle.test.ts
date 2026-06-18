@@ -327,3 +327,60 @@ export async function postedOfferBatchTest(): Promise<void> {
     return (await readShieldedBalance(w, tokenXColor(contractAddress))) === 1n;
   });
 }
+
+/**
+ * Phase 4B chain liveness — the node indexes on-chain spent nullifiers (Midnight:Nullifier
+ * primitive) + recent merkle roots (known-roots poller), and the operator's checkOfferLiveness
+ * queries them so an offer referencing a SPENT coin or an UNKNOWN root is rejected before it
+ * counts toward 90%. Verifies: a valid unsettled offer passes (root known, coin unspent);
+ * then once it SETTLES, re-validating the same offer is rejected (its nullifier is now spent).
+ */
+export async function livenessTest(): Promise<void> {
+  const { op, providers } = await bootOperator();
+  const { buildProvenBuyerOffer, validatePostedOffer, checkOfferLiveness } = await import(
+    "../../operator/src/real-buyer.ts"
+  );
+  const { store } = await import("../../operator/src/store.ts");
+
+  const { contractAddress } = await op.redeploy({ price: PRICE, target: 10n, nightReleased: true, tokenName: "Liveness" });
+  const [buyer] = await op.createAndFundBuyers(1, 1, 1, PRICE);
+  await waitForBalancer();
+
+  const provenTx = await buildProvenBuyerOffer(buyer, 1n, PRICE, contractAddress);
+  const { nullifiers, inputRoots } = validatePostedOffer(provenTx, 1n, PRICE, contractAddress);
+
+  // A valid, unsettled offer passes liveness: its coin is unspent and (once the known-roots
+  // poller has scraped it — checkOfferLiveness retries for the lag) its root is known.
+  await assert("liveness: valid unsettled offer passes (root known + coin unspent)", async () => {
+    try {
+      await checkOfferLiveness(nullifiers, inputRoots);
+      return true;
+    } catch (e) {
+      console.log("  liveness threw:", (e as Error).message);
+      return false;
+    }
+  });
+
+  // Settle the offer (dual-mode batch) so its input nullifier is spent on chain.
+  const id = store.nextOfferId();
+  store.offers.set(id, { id, walletId: `posted-${id}`, tokens: 1n, night: PRICE, kind: "exchange", status: "pending", provenTx });
+  await op.exchangeAll();
+  await assert("liveness: the offer settled (sold 1)", async () => {
+    const c = await op.readOnChainCampaign(providers, contractAddress);
+    return !!c && c.tokensSold === 1n;
+  });
+
+  // The node's Midnight:Nullifier primitive indexes the spend (~18s sync delay); re-checking
+  // liveness for the SAME offer must then REJECT it (coin already spent — double-spend guard).
+  await assert("liveness: after settlement, re-validating is rejected (nullifier spent on chain)", async () => {
+    for (let i = 0; i < 40; i++) {
+      try {
+        await checkOfferLiveness(nullifiers, inputRoots);
+      } catch (e) {
+        if (/already spent/.test((e as Error).message)) return true;
+      }
+      await new Promise((r) => setTimeout(r, 3_000));
+    }
+    return false;
+  });
+}

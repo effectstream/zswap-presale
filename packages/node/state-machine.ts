@@ -4,7 +4,9 @@ import { Stm } from "@effectstream/sm";
 import type { BaseStfInput } from "@effectstream/sm";
 import type { StartConfigGameStateTransitions } from "@effectstream/runtime";
 
-import { upsertCampaign, insertExchangeSnapshot } from "@midnight-preorder/database";
+import { Buffer } from "node:buffer";
+
+import { upsertCampaign, insertExchangeSnapshot, insertSpentNullifier } from "@midnight-preorder/database";
 
 import { grammar } from "./grammar.ts";
 import { decodeCampaignState } from "./campaign-logic.ts";
@@ -86,6 +88,26 @@ stm.addStateTransition("preorder-state", function* (data) {
   // The other half of the ideal: users post their ZSwap offers to a DA layer; an
   // ingestion step parses + verifies them into the pending set the intermediary reads
   // (instead of the harness building + submitting the offers directly, as it does now).
+});
+
+// Canonical lowercase hex (no 0x) — MUST match the operator validator's collectNullifiers
+// normalization so a stored spent nullifier compares equal to an offer's input nullifier.
+function canonHex(value: unknown): string {
+  if (value instanceof Uint8Array) return Buffer.from(value).toString("hex").toLowerCase();
+  if (typeof value === "string") return (value.startsWith("0x") || value.startsWith("0X") ? value.slice(2) : value).toLowerCase();
+  return value == null ? "" : String(value).toLowerCase();
+}
+
+// Phase 4B: the Midnight:Nullifier primitive emits one input per ZswapInput spend observed
+// on chain ({ nullifier, txHash, eventId, logicalSegment }). Record it (append-only) so the
+// offer validator rejects offers whose input coin is already spent (chain double-spend).
+stm.addStateTransition("midnight-nullifier", function* (data) {
+  const nullifier = canonHex((data.parsedInput as any)?.payload?.nullifier);
+  if (!nullifier) {
+    console.warn("[PRESALE] Skipping empty nullifier payload at block", data.blockHeight);
+    return;
+  }
+  yield* World.resolve(insertSpentNullifier, { nullifier, height: data.blockHeight });
 });
 
 export const gameStateTransitions: StartConfigGameStateTransitions = function* (

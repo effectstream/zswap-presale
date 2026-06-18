@@ -43,6 +43,11 @@ import {
 import { getMasterProviders } from "./wallet-manager.ts";
 import { checkImbalances, deserializeProvenBuyerOffer } from "./exchange.ts";
 import { verifyOfferWellFormed, collectNullifiers } from "./validator.ts";
+import { extractOfferInputRoots } from "./extract-root.ts";
+
+// The sync-node's liveness API (Phase 4B): spent_nullifiers (Midnight:Nullifier primitive)
+// + known_roots (the known-roots poller). Default the dev sync-node port.
+const NODE_LIVENESS_BASE = process.env["NODE_LIVENESS_BASE"] ?? process.env["SYNC_URL"] ?? "http://127.0.0.1:9999";
 
 /**
  * BUYER side (would run in the browser). Build the buyer's unbalanced NIGHT→TOKENX
@@ -95,16 +100,15 @@ export async function buildProvenBuyerOffer(
  *   - CRYPTO (Phase 4): `wellFormed` verifies the ZK proofs, rejecting forged / made-up
  *     coins (see validator.ts — the reference's security-critical check).
  *
- * Returns the offer's nullifiers so the caller can dedup (no double-counting the same
- * coin toward 90%). Chain liveness (nullifier-spent on chain / merkle-root-known) is
- * Phase B. Throws on any invalid offer.
+ * Returns the offer's nullifiers (for dedup) and input merkle roots (for the chain
+ * root-known liveness check). Throws on any invalid offer.
  */
 export function validatePostedOffer(
   provenTx: Uint8Array,
   tokens: bigint,
   night: bigint,
   contractAddress: string,
-): { nullifiers: string[] } {
+): { nullifiers: string[]; inputRoots: string[] } {
   if (tokens <= 0n) throw new Error("tokens must be > 0");
   const tx = deserializeProvenBuyerOffer(provenTx); // throws on a malformed / wrong-stage blob
   const TOKENX_COLOR: RawTokenType = tokenXColor(contractAddress);
@@ -113,7 +117,37 @@ export function validatePostedOffer(
   if (seg.b !== -tokens) throw new Error(`offer TOKENX delta ${seg.b} != expected -${tokens}`);
   // Crypto: verify the ZK proofs (rejects forged offers that would inflate the 90% count).
   verifyOfferWellFormed(tx, new Date());
-  return { nullifiers: collectNullifiers(tx) };
+  return { nullifiers: collectNullifiers(tx), inputRoots: extractOfferInputRoots(tx) };
+}
+
+async function nodeJson(path: string): Promise<any> {
+  const res = await fetch(`${NODE_LIVENESS_BASE}${path}`, { signal: AbortSignal.timeout(5_000) });
+  if (!res.ok) throw new Error(`sync-node ${path} → ${res.status}`);
+  return await res.json();
+}
+
+/**
+ * Phase 4B chain liveness: reject an offer whose input coin is already spent on chain
+ * (nullifier in spent_nullifiers) or whose input merkle root isn't a known recent chain
+ * root (fabricated / aged out). Queries the sync-node's liveness API. Together with the
+ * crypto check + local dedup, this makes an accumulated offer provably settle-able — so
+ * the 90% trigger is trustworthy. Throws on a non-live offer.
+ */
+export async function checkOfferLiveness(nullifiers: string[], inputRoots: string[]): Promise<void> {
+  for (const n of nullifiers) {
+    const { spent } = await nodeJson(`/api/liveness/nullifier?n=${encodeURIComponent(n)}`);
+    if (spent) throw new Error(`offer rejected: input coin already spent on chain (nullifier ${n.slice(0, 16)}…)`);
+  }
+  for (const r of inputRoots) {
+    // The known-roots poller lags the chain by a few seconds; retry briefly so a freshly
+    // created root isn't a false reject.
+    let known = false;
+    for (let i = 0; i < 6 && !known; i++) {
+      ({ known } = await nodeJson(`/api/liveness/root?root=${encodeURIComponent(r)}`));
+      if (!known) await new Promise((res) => setTimeout(res, 2_000));
+    }
+    if (!known) throw new Error(`offer rejected: input merkle root not a known recent chain root (${r.slice(0, 18)}…)`);
+  }
 }
 
 /**

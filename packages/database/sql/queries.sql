@@ -58,3 +58,22 @@ SELECT * FROM tracked_contracts ORDER BY added_at ASC;
 /* @name DeleteTrackedContract */
 DELETE FROM tracked_contracts WHERE contract_address = :contract_address!
 RETURNING contract_address;
+
+/* @name InsertSpentNullifier */
+INSERT INTO spent_nullifiers (nullifier, height)
+VALUES (:nullifier!, :height!)
+ON CONFLICT (nullifier) DO NOTHING;
+
+/* @name IsNullifierSpent */
+SELECT nullifier FROM spent_nullifiers WHERE nullifier = :nullifier! LIMIT 1;
+
+/* @name UpsertKnownRoot */
+INSERT INTO known_roots (root, height, last_seen_ms)
+VALUES (:root!, :height!, :last_seen_ms!)
+ON CONFLICT (root) DO UPDATE SET last_seen_ms = EXCLUDED.last_seen_ms, height = EXCLUDED.height;
+
+/* @name IsKnownRoot */
+SELECT root FROM known_roots WHERE root = :root! LIMIT 1;
+
+/* @name PruneKnownRoots */
+DELETE FROM known_roots WHERE last_seen_ms < :cutoff_ms!;
