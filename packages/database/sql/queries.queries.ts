@@ -443,3 +443,161 @@ const pruneKnownRootsIR: any = {"usedParamSet":{"cutoff_ms":true},"params":[{"na
 export const pruneKnownRoots = new PreparedQuery<IPruneKnownRootsParams,IPruneKnownRootsResult>(pruneKnownRootsIR);
 
 
+/** 'InsertOffer' parameters type */
+export interface IInsertOfferParams {
+  buyer_address?: string | null | void;
+  contract_address: string;
+  id: string;
+  night: NumberOrString;
+  proven_tx: string;
+  tokens: NumberOrString;
+}
+
+/** 'InsertOffer' return type */
+export interface IInsertOfferResult {
+  id: string;
+}
+
+/** 'InsertOffer' query type */
+export interface IInsertOfferQuery {
+  params: IInsertOfferParams;
+  result: IInsertOfferResult;
+}
+
+const insertOfferIR: any = {"usedParamSet":{"id":true,"contract_address":true,"tokens":true,"night":true,"proven_tx":true,"buyer_address":true},"params":[{"name":"id","required":true,"transform":{"type":"scalar"},"locs":[{"a":99,"b":102}]},{"name":"contract_address","required":true,"transform":{"type":"scalar"},"locs":[{"a":105,"b":122}]},{"name":"tokens","required":true,"transform":{"type":"scalar"},"locs":[{"a":125,"b":132}]},{"name":"night","required":true,"transform":{"type":"scalar"},"locs":[{"a":135,"b":141}]},{"name":"proven_tx","required":true,"transform":{"type":"scalar"},"locs":[{"a":144,"b":154}]},{"name":"buyer_address","required":false,"transform":{"type":"scalar"},"locs":[{"a":157,"b":170}]}],"statement":"INSERT INTO offers (id, contract_address, tokens, night, proven_tx, buyer_address, status)\nVALUES (:id!, :contract_address!, :tokens!, :night!, :proven_tx!, :buyer_address, 'pending')\nRETURNING id"};
+
+/**
+ * Query generated from SQL:
+ * ```
+ * INSERT INTO offers (id, contract_address, tokens, night, proven_tx, buyer_address, status)
+ * VALUES (:id!, :contract_address!, :tokens!, :night!, :proven_tx!, :buyer_address, 'pending')
+ * RETURNING id
+ * ```
+ */
+export const insertOffer = new PreparedQuery<IInsertOfferParams,IInsertOfferResult>(insertOfferIR);
+
+
+/** 'InsertOfferNullifier' parameters type */
+export interface IInsertOfferNullifierParams {
+  nullifier: string;
+  offer_id: string;
+}
+
+/** 'InsertOfferNullifier' return type */
+export interface IInsertOfferNullifierResult {
+  nullifier: string;
+}
+
+/** 'InsertOfferNullifier' query type */
+export interface IInsertOfferNullifierQuery {
+  params: IInsertOfferNullifierParams;
+  result: IInsertOfferNullifierResult;
+}
+
+const insertOfferNullifierIR: any = {"usedParamSet":{"nullifier":true,"offer_id":true},"params":[{"name":"nullifier","required":true,"transform":{"type":"scalar"},"locs":[{"a":59,"b":69}]},{"name":"offer_id","required":true,"transform":{"type":"scalar"},"locs":[{"a":72,"b":81}]}],"statement":"INSERT INTO offer_nullifiers (nullifier, offer_id)\nVALUES (:nullifier!, :offer_id!)\nON CONFLICT (nullifier) DO NOTHING\nRETURNING nullifier"};
+
+/**
+ * Query generated from SQL:
+ * ```
+ * INSERT INTO offer_nullifiers (nullifier, offer_id)
+ * VALUES (:nullifier!, :offer_id!)
+ * ON CONFLICT (nullifier) DO NOTHING
+ * RETURNING nullifier
+ * ```
+ */
+export const insertOfferNullifier = new PreparedQuery<IInsertOfferNullifierParams,IInsertOfferNullifierResult>(insertOfferNullifierIR);
+
+
+/** 'GetPendingOffers' parameters type */
+export interface IGetPendingOffersParams {
+  contract_address: string;
+}
+
+/** 'GetPendingOffers' return type */
+export interface IGetPendingOffersResult {
+  buyer_address: string | null;
+  contract_address: string;
+  created_at: Date;
+  id: string;
+  night: string;
+  proven_tx: string;
+  tokens: string;
+}
+
+/** 'GetPendingOffers' query type */
+export interface IGetPendingOffersQuery {
+  params: IGetPendingOffersParams;
+  result: IGetPendingOffersResult;
+}
+
+const getPendingOffersIR: any = {"usedParamSet":{"contract_address":true},"params":[{"name":"contract_address","required":true,"transform":{"type":"scalar"},"locs":[{"a":118,"b":135}]}],"statement":"SELECT id, contract_address, tokens, night, proven_tx, buyer_address, created_at\nFROM offers\nWHERE contract_address = :contract_address! AND status = 'pending'\nORDER BY created_at ASC"};
+
+/**
+ * Query generated from SQL:
+ * ```
+ * SELECT id, contract_address, tokens, night, proven_tx, buyer_address, created_at
+ * FROM offers
+ * WHERE contract_address = :contract_address! AND status = 'pending'
+ * ORDER BY created_at ASC
+ * ```
+ */
+export const getPendingOffers = new PreparedQuery<IGetPendingOffersParams,IGetPendingOffersResult>(getPendingOffersIR);
+
+
+/** 'DeleteOfferByNullifier' parameters type */
+export interface IDeleteOfferByNullifierParams {
+  nullifier: string;
+}
+
+/** 'DeleteOfferByNullifier' return type */
+export interface IDeleteOfferByNullifierResult {
+  id: string;
+}
+
+/** 'DeleteOfferByNullifier' query type */
+export interface IDeleteOfferByNullifierQuery {
+  params: IDeleteOfferByNullifierParams;
+  result: IDeleteOfferByNullifierResult;
+}
+
+const deleteOfferByNullifierIR: any = {"usedParamSet":{"nullifier":true},"params":[{"name":"nullifier","required":true,"transform":{"type":"scalar"},"locs":[{"a":88,"b":98}]}],"statement":"DELETE FROM offers\nWHERE id IN (SELECT offer_id FROM offer_nullifiers WHERE nullifier = :nullifier!)\nRETURNING id"};
+
+/**
+ * Query generated from SQL:
+ * ```
+ * DELETE FROM offers
+ * WHERE id IN (SELECT offer_id FROM offer_nullifiers WHERE nullifier = :nullifier!)
+ * RETURNING id
+ * ```
+ */
+export const deleteOfferByNullifier = new PreparedQuery<IDeleteOfferByNullifierParams,IDeleteOfferByNullifierResult>(deleteOfferByNullifierIR);
+
+
+/** 'DeleteOffer' parameters type */
+export interface IDeleteOfferParams {
+  id: string;
+}
+
+/** 'DeleteOffer' return type */
+export interface IDeleteOfferResult {
+  id: string;
+}
+
+/** 'DeleteOffer' query type */
+export interface IDeleteOfferQuery {
+  params: IDeleteOfferParams;
+  result: IDeleteOfferResult;
+}
+
+const deleteOfferIR: any = {"usedParamSet":{"id":true},"params":[{"name":"id","required":true,"transform":{"type":"scalar"},"locs":[{"a":30,"b":33}]}],"statement":"DELETE FROM offers WHERE id = :id!\nRETURNING id"};
+
+/**
+ * Query generated from SQL:
+ * ```
+ * DELETE FROM offers WHERE id = :id!
+ * RETURNING id
+ * ```
+ */
+export const deleteOffer = new PreparedQuery<IDeleteOfferParams,IDeleteOfferResult>(deleteOfferIR);
+
+

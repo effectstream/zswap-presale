@@ -77,3 +77,29 @@ SELECT root FROM known_roots WHERE root = :root! LIMIT 1;
 
 /* @name PruneKnownRoots */
 DELETE FROM known_roots WHERE last_seen_ms < :cutoff_ms!;
+
+/* @name InsertOffer */
+INSERT INTO offers (id, contract_address, tokens, night, proven_tx, buyer_address, status)
+VALUES (:id!, :contract_address!, :tokens!, :night!, :proven_tx!, :buyer_address, 'pending')
+RETURNING id;
+
+/* @name InsertOfferNullifier */
+INSERT INTO offer_nullifiers (nullifier, offer_id)
+VALUES (:nullifier!, :offer_id!)
+ON CONFLICT (nullifier) DO NOTHING
+RETURNING nullifier;
+
+/* @name GetPendingOffers */
+SELECT id, contract_address, tokens, night, proven_tx, buyer_address, created_at
+FROM offers
+WHERE contract_address = :contract_address! AND status = 'pending'
+ORDER BY created_at ASC;
+
+/* @name DeleteOfferByNullifier */
+DELETE FROM offers
+WHERE id IN (SELECT offer_id FROM offer_nullifiers WHERE nullifier = :nullifier!)
+RETURNING id;
+
+/* @name DeleteOffer */
+DELETE FROM offers WHERE id = :id!
+RETURNING id;

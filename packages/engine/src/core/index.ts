@@ -6,3 +6,7 @@ export { SEGMENT, PRESALE_PRIVATE_STATE_ID, NIGHT_COLOR, tokenXColor } from "./c
 export { firstValue, findExactCoin, findCoinAtLeast, checkImbalances } from "./coins.ts";
 export { compilePresaleContract, witnesses, createWitnesses } from "./contract.ts";
 export { queryLedger, type IndexerConfig } from "./ledger.ts";
+// Shared POSTed-offer validation (used by the operator + the sync-node DA ingestion).
+export { verifyOfferWellFormed, collectNullifiers, buildStrictness, getBlankRefState } from "./validator.ts";
+export { extractOfferInputRoots, extractInputRoot, canonicalRootHex, RootExtractError } from "./extract-root.ts";
+export { deserializeProvenBuyerOffer, validateProvenOffer } from "./offer.ts";

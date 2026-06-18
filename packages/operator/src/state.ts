@@ -14,6 +14,27 @@ import { getMasterProviders } from "./wallet-manager.ts";
 const STATUS_NAME = ["open", "locked"] as const;
 const NIGHT_MODE_NAME = ["locked", "released"] as const;
 
+// POSTed buyer offers now live in the sync node's durable table (DA ingestion), not the
+// operator's in-memory store. Fetch them (display fields only) so the dashboard still shows
+// them. Degrades to [] if the node is unreachable. Same env var the batcher/validator use.
+const NODE_BASE = process.env["NODE_LIVENESS_BASE"] ?? process.env["SYNC_URL"] ?? "http://127.0.0.1:9999";
+
+async function fetchNodePendingForDisplay(
+  contractAddress: string,
+): Promise<Array<{ id: string; tokens: string; night: string }>> {
+  try {
+    const res = await fetch(
+      `${NODE_BASE}/api/offers/pending?contract=${encodeURIComponent(contractAddress)}`,
+      { signal: AbortSignal.timeout(4_000) },
+    );
+    if (!res.ok) return [];
+    const rows: any[] = await res.json();
+    return rows.map((r) => ({ id: String(r.id), tokens: String(r.tokens), night: String(r.night) }));
+  } catch {
+    return [];
+  }
+}
+
 export interface StateResponse {
   contractAddress: string;
   campaign: {
@@ -112,6 +133,12 @@ export async function buildState(refreshChain = true): Promise<StateResponse> {
     kind: o.kind,
     status: o.status,
   }));
+  // Merge the node's durable POSTed offers (no longer in the operator store) for display.
+  if (contractAddress) {
+    for (const p of await fetchNodePendingForDisplay(contractAddress)) {
+      offers.push({ id: p.id, walletId: `posted-${p.id}`, tokens: p.tokens, night: p.night, kind: "exchange", status: "pending" });
+    }
+  }
 
   const exchanges = store.exchanges.map((e) => ({
     id: e.id,

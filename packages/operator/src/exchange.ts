@@ -43,8 +43,64 @@ import {
   type UnprovenOffer,
 } from "./midnight.ts";
 import { getMaster, getMasterProviders } from "./wallet-manager.ts";
+import { deserializeProvenBuyerOffer } from "@midnight-preorder/engine/core";
 
 const VERIFY_TIMEOUT_MS = 180_000;
+
+// The sync node owns the durable POSTed-offer table (DA ingestion). The operator reads
+// pending offers from it (GET /api/offers/pending) and settles them after a batch lands
+// (POST /api/offers/settle). Same env var the validator uses for the node liveness API.
+const NODE_BASE = process.env["NODE_LIVENESS_BASE"] ?? process.env["SYNC_URL"] ?? "http://127.0.0.1:9999";
+
+interface PostedPending {
+  id: string;
+  tokens: bigint;
+  night: bigint;
+  provenTx: Uint8Array;
+  buyerAddress?: string;
+}
+
+/** Fetch the node's durable pending POSTed offers for a contract (proven buyer offers the
+ *  frontend submitted). Returns [] if the node is unreachable so SIM-only flows still work. */
+async function fetchPostedPending(contractAddress: string): Promise<PostedPending[]> {
+  try {
+    const res = await fetch(
+      `${NODE_BASE}/api/offers/pending?contract=${encodeURIComponent(contractAddress)}`,
+      { signal: AbortSignal.timeout(5_000) },
+    );
+    if (!res.ok) {
+      emit("exchange", `node /api/offers/pending → ${res.status}; proceeding with SIM offers only`);
+      return [];
+    }
+    const rows: any[] = await res.json();
+    return rows.map((r) => ({
+      id: String(r.id),
+      tokens: BigInt(r.tokens),
+      night: BigInt(r.night),
+      provenTx: new Uint8Array(Buffer.from(String(r.provenTx), "hex")),
+      buyerAddress: r.buyerAddress ?? undefined,
+    }));
+  } catch (e) {
+    emit("exchange", `could not reach node for posted offers (${e instanceof Error ? e.message : e}); SIM offers only`);
+    return [];
+  }
+}
+
+/** Settle (delete) POSTed offers on the node after their batch lands on-chain. Best-effort:
+ *  if it fails, the offers are reaped anyway once their input nullifier is observed spent. */
+async function settlePostedOffers(ids: string[]): Promise<void> {
+  if (!ids.length) return;
+  try {
+    const res = await fetch(`${NODE_BASE}/api/offers/settle`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ids }),
+    });
+    if (!res.ok) emit("exchange", `node /api/offers/settle → ${res.status} (offers reap on spend regardless)`);
+  } catch (e) {
+    emit("exchange", `could not settle posted offers on node (${e instanceof Error ? e.message : e}); they reap on spend`);
+  }
+}
 
 function chunk<T>(arr: T[], n: number): T[][] {
   const out: T[][] = [];
@@ -76,12 +132,22 @@ export async function exchangeAll(
   const contractAddress = store.contractAddress;
   const TOKENX_COLOR: RawTokenType = tokenXColor(contractAddress);
 
-  // Select pending exchange-offers.
-  let pending = store.pendingOffers("exchange");
+  // Pending = operator-simulated offers (still in RAM) ∪ durable POSTed offers (node table).
+  // A walletIds filter targets specific SIM wallets (manual /api/exchange), so skip posted then.
+  let simPending = store.pendingOffers("exchange");
+  let postedPending: PostedPending[] = [];
   if (walletIds && walletIds.length) {
     const set = new Set(walletIds);
-    pending = pending.filter((o) => set.has(o.walletId));
+    simPending = simPending.filter((o) => set.has(o.walletId));
+  } else {
+    postedPending = await fetchPostedPending(contractAddress);
   }
+  // SIM items stay as live store OfferRecord refs (so status updates persist); POSTed items
+  // are plain objects carrying the proven bytes + the node offer id to settle after landing.
+  const pending: Array<{ walletId: string; tokens: bigint; night: bigint; provenTx?: Uint8Array; nodeOfferId?: string; status?: string }> = [
+    ...simPending,
+    ...postedPending.map((p) => ({ walletId: `posted-${p.id}`, tokens: p.tokens, night: p.night, provenTx: p.provenTx, nodeOfferId: p.id })),
+  ];
   if (!pending.length) throw new Error("no pending exchange offers to exchange");
 
   const batches = chunk(pending, BATCH_LIMIT);
@@ -113,8 +179,13 @@ export async function exchangeAll(
       blockHash,
     });
 
-    // Mark offers exchanged, record the exchange.
-    for (const o of batch) o.status = "exchanged";
+    // Mark SIM offers exchanged in the store; settle (delete) POSTed offers on the node.
+    const settledNodeIds: string[] = [];
+    for (const o of batch) {
+      if (o.nodeOfferId) settledNodeIds.push(o.nodeOfferId);
+      else o.status = "exchanged";
+    }
+    await settlePostedOffers(settledNodeIds);
     const rec: ExchangeRecord = {
       id: store.nextExchangeId(),
       buyers: batch.map((o) => o.walletId),
@@ -144,7 +215,7 @@ async function exchangeOneBatch(
   TOKENX_COLOR: RawTokenType,
   totalToken: bigint,
   totalNight: bigint,
-  batch: { walletId: string; tokens: bigint; night: bigint }[],
+  batch: { walletId: string; tokens: bigint; night: bigint; provenTx?: Uint8Array; nodeOfferId?: string }[],
   opts?: { overrideIntermediarySecret?: Uint8Array },
 ): Promise<string> {
   if (!store.secrets) throw new Error("exchange: no deploy secrets on store (redeploy first)");
@@ -264,11 +335,10 @@ async function exchangeOneBatch(
   return blockHash;
 }
 
-/** Deserialize a proven, "unbound" buyer offer from POSTed bytes (the markers the
- *  balancing adapter uses for an unbound, proven tx). */
-export function deserializeProvenBuyerOffer(raw: Uint8Array): any {
-  return (Transaction as any).deserialize("signature", "proof", "pre-binding", raw);
-}
+// deserializeProvenBuyerOffer moved to @midnight-preorder/engine/core (shared with the
+// sync-node DA ingestion); re-exported here so existing importers (real-buyer.ts, the
+// spike, and this file's own merge below) keep working unchanged.
+export { deserializeProvenBuyerOffer };
 
 /**
  * Auto-batch trigger (lifecycle step D) — the documented replacement for the manual
@@ -293,14 +363,19 @@ export async function autoBatchIfReady(): Promise<BatchResult[] | null> {
   if (campaign.threshold90 <= 0n) return null; // gate-free sale — buyers self-serve from block one
   if (campaign.tokensSold >= campaign.threshold90) return null; // already past 90% (self-serve phase)
 
-  const pending = store.pendingOffers("exchange");
-  const pendingTokens = pending.reduce((a, o) => a + o.tokens, 0n);
+  // Accumulation now spans BOTH the operator's SIM offers (RAM) and the durable POSTed
+  // offers in the node table — the node-owned DA layer the FUTURE-block comment described.
+  const simPending = store.pendingOffers("exchange");
+  const postedPending = await fetchPostedPending(store.contractAddress);
+  const pendingTokens =
+    simPending.reduce((a, o) => a + o.tokens, 0n) + postedPending.reduce((a, o) => a + o.tokens, 0n);
+  const pendingCount = simPending.length + postedPending.length;
   if (campaign.tokensSold + pendingTokens < campaign.threshold90) return null; // < 90% accumulated yet
 
   store.autoBatchFired = true;
   emit(
     "exchange",
-    `auto-batch (90%): ${pending.length} accumulated offer(s) = ${pendingTokens} TOKENX + ${campaign.tokensSold} sold ` +
+    `auto-batch (90%): ${pendingCount} accumulated offer(s) = ${pendingTokens} TOKENX + ${campaign.tokensSold} sold ` +
       `>= threshold90 ${campaign.threshold90} — executing the batch series (no manual button)`,
   );
   try {
@@ -309,6 +384,52 @@ export async function autoBatchIfReady(): Promise<BatchResult[] | null> {
     store.autoBatchFired = false; // failed — let the next accumulation retry
     throw e;
   }
+}
+
+/**
+ * Subscribe to the sync node's SSE stream and invoke `onOfferAccepted` whenever a POSTed
+ * buyer offer is accepted into the durable table. Intake moved to the node, so the operator
+ * no longer sees the POST that used to fire the 90% auto-batch — this restores that trigger
+ * (the node-reacts-then-operator-batches DA flow). Reconnects forever; best-effort (the
+ * manual /api/exchange remains an override). The caller wraps the callback in `serialize`.
+ */
+export function startNodeOfferSubscription(onOfferAccepted: () => void): void {
+  void (async () => {
+    for (;;) {
+      try {
+        const res = await fetch(`${NODE_BASE}/api/events`, { headers: { accept: "text/event-stream" } });
+        if (!res.ok || !res.body) {
+          await sleep(2_000);
+          continue;
+        }
+        emit("exchange", "subscribed to node offer events (auto-batch fires on offer_accepted)");
+        const reader = (res.body as any).getReader();
+        const decoder = new TextDecoder();
+        let buf = "";
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buf += decoder.decode(value, { stream: true });
+          const frames = buf.split("\n\n");
+          buf = frames.pop() ?? "";
+          for (const frame of frames) {
+            const dataLine = frame.split("\n").find((l) => l.startsWith("data:"));
+            if (!dataLine) continue;
+            let evt: any;
+            try {
+              evt = JSON.parse(dataLine.slice(5).trim());
+            } catch {
+              continue;
+            }
+            if (evt?.type === "offer_accepted") onOfferAccepted();
+          }
+        }
+      } catch {
+        /* node down / stream dropped — reconnect below */
+      }
+      await sleep(2_000);
+    }
+  })();
 }
 
 /** imbalances for two colors in a segment (mirrors gate.ts checkSeg). */

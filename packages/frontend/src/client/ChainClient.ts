@@ -98,9 +98,10 @@ async function clientExchange(totalToken: bigint, contractAddress?: string): Pro
 
 /** Pre-90% (gated) buyer commit: the persistent browser wallet builds + proves its OWN
     unbalanced NIGHT→TOKENX offer (with change) and POSTs the serialized proven bytes to
-    the operator (POST /api/offers). The operator merges it into the gated `exchange` at
-    the 90% batch. The buyer spends from its faucet-funded NIGHT; it never holds the
-    intermediary secret. */
+    the sync node (POST /sync/api/offers), which validates it (crypto + segment-0 deltas +
+    chain liveness) and stores it in the durable offers table. The operator's batcher reads
+    that table and merges the offer into the gated `exchange` at the 90% batch. The buyer
+    spends faucet-funded NIGHT; it never holds the intermediary secret. */
 async function clientPostOffer(totalToken: bigint, contractAddress?: string): Promise<{
   offerId: string;
   tokens: string;
@@ -116,13 +117,13 @@ async function clientPostOffer(totalToken: bigint, contractAddress?: string): Pr
 
   const wallet = await getWallet(cfg);
   const { provenTxHex, shieldedAddress } = await buildBuyerOffer(wallet, cfg, totalToken, totalNight);
-  const res = await fetch("/api/offers", {
+  const res = await fetch("/sync/api/offers", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ tokens: Number(totalToken), provenTx: provenTxHex, buyerAddress: shieldedAddress }),
+    body: JSON.stringify({ tokens: Number(totalToken), provenTx: provenTxHex, buyerAddress: shieldedAddress, contractAddress: cfg.contractAddress }),
   });
   const text = await res.text();
-  if (!res.ok) throw new Error(`POST /api/offers ${res.status}: ${text.slice(0, 300)}`);
+  if (!res.ok) throw new Error(`POST /sync/api/offers ${res.status}: ${text.slice(0, 300)}`);
   return { ...(JSON.parse(text) as { offerId: string; tokens: string; night: string }), shieldedAddress };
 }
 

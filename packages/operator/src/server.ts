@@ -44,7 +44,7 @@ import {
   initFunderPool,
 } from "./wallet-manager.ts";
 import { buildOffers } from "./offer-builder.ts";
-import { exchangeAll, autoBatchIfReady } from "./exchange.ts";
+import { exchangeAll, autoBatchIfReady, startNodeOfferSubscription } from "./exchange.ts";
 import { validatePostedOffer, registerOfferNullifiers, checkOfferLiveness } from "./real-buyer.ts";
 import { cancelAll } from "./cancel.ts";
 import { withdraw } from "./withdraw.ts";
@@ -433,6 +433,15 @@ async function bootstrap(): Promise<void> {
 
   await app.listen({ port: PORT, host: "0.0.0.0" });
   console.log(`harness server listening on http://127.0.0.1:${PORT}`);
+
+  // The sync node now owns POSTed-offer intake (DA ingestion); subscribe to its event stream
+  // so a newly-accepted offer still fires the 90% auto-batch here. Serialized so it can't
+  // race the master wallet's coins (the same guard the manual POST handlers use).
+  startNodeOfferSubscription(() => {
+    serialize(() => autoBatchIfReady()).catch((e) =>
+      emit("error", `auto-batch (on node offer_accepted) failed: ${e instanceof Error ? e.message : e}`),
+    );
+  });
 
   // Warm the master wallet + campaign cache in the background so the first
   // /api/state is fast, then seed the funder pool so the funders exist before

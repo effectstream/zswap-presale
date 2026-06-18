@@ -42,8 +42,7 @@ import {
 } from "./midnight.ts";
 import { getMasterProviders } from "./wallet-manager.ts";
 import { checkImbalances, deserializeProvenBuyerOffer } from "./exchange.ts";
-import { verifyOfferWellFormed, collectNullifiers } from "./validator.ts";
-import { extractOfferInputRoots } from "./extract-root.ts";
+import { validateProvenOffer } from "@midnight-preorder/engine/core";
 
 // The sync-node's liveness API (Phase 4B): spent_nullifiers (Midnight:Nullifier primitive)
 // + known_roots (the known-roots poller). Default the dev sync-node port.
@@ -109,15 +108,8 @@ export function validatePostedOffer(
   night: bigint,
   contractAddress: string,
 ): { nullifiers: string[]; inputRoots: string[] } {
-  if (tokens <= 0n) throw new Error("tokens must be > 0");
-  const tx = deserializeProvenBuyerOffer(provenTx); // throws on a malformed / wrong-stage blob
-  const TOKENX_COLOR: RawTokenType = tokenXColor(contractAddress);
-  const seg = checkImbalances(tx, SEGMENT, NIGHT_COLOR, TOKENX_COLOR);
-  if (seg.a !== night) throw new Error(`offer NIGHT delta ${seg.a} != expected +${night} (price·tokens)`);
-  if (seg.b !== -tokens) throw new Error(`offer TOKENX delta ${seg.b} != expected -${tokens}`);
-  // Crypto: verify the ZK proofs (rejects forged offers that would inflate the 90% count).
-  verifyOfferWellFormed(tx, new Date());
-  return { nullifiers: collectNullifiers(tx), inputRoots: extractOfferInputRoots(tx) };
+  // Single source of truth lives in the engine (shared with the sync-node DA ingestion).
+  return validateProvenOffer(provenTx, tokens, night, contractAddress);
 }
 
 async function nodeJson(path: string): Promise<any> {
