@@ -40,5 +40,19 @@ export default {
       env: { PGLITE: "true", ENABLE_DEV_AND_DEBUG_ENDPOINTS: "true" },
       dependsOn: [DbNames.PGLITE_WAIT, ...midnightDeps],
     },
+
+    {
+      // The lifecycle tests drive the operator/engine IN-PROCESS, but the proven
+      // exchange tx is submitted via the balancing-adapter batcher (DUST + submit), so
+      // that service IS needed in the test stack.
+      name: "balancer",
+      description: "Balancing-adapter batcher (test) — pays DUST + submits proven txs (port 3334)",
+      args: ["run", "packages/batcher/batcher.dev.ts"],
+      waitToExit: false,
+      type: "system-dependency",
+      env: { MIDNIGHT_STORAGE_PASSWORD: "YourPasswordMy1!" },
+      stopProcessAtPort: [3334],
+      dependsOn: [...midnightDeps],
+    },
   ],
 } satisfies OrchestratorConfig;

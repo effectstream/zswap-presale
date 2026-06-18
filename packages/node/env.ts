@@ -14,3 +14,12 @@ export const midnightContract = (() => {
     return null;
   }
 })();
+
+// Phase 4B: the indexer GraphQL endpoint (RegularTransaction.zswapMerkleTreeRoot per
+// block) the known-roots poller scrapes — the ZswapRoot sync primitive isn't in our
+// @effectstream/sm version, so we read roots from the indexer (default …:8088/api/v3/graphql).
+export const INDEXER_GRAPHQL = midnightNetworkConfig.indexer;
+
+// Roots older than this window are pruned from known_roots (the chain only accepts proofs
+// against roots inside its recent window). Default 14 days, env-overridable.
+export const ROOT_WINDOW_SECONDS = Number(process.env["ROOT_WINDOW_SECONDS"] ?? String(60 * 60 * 24 * 14));

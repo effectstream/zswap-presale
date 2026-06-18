@@ -1,138 +1,138 @@
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 import { useHarnessState } from "./hooks/useHarnessState";
-import { TabNav, type TabId } from "./components/TabNav";
-import { ChainColumn } from "./components/ChainColumn";
-import { WalletsPanel } from "./components/WalletsPanel";
-import { DeployPanel } from "./components/DeployPanel";
-import { OffersPanel } from "./components/OffersPanel";
-import { SettlePanel } from "./components/SettlePanel";
-import { RedeemPanel } from "./components/RedeemPanel";
-import { ActorChip, ActorLegend, ConnIndicator } from "./components/ui";
+import { DeployPresale } from "./components/DeployPresale";
+import { ExplorePresales } from "./components/ExplorePresales";
+import { Faucet } from "./components/Faucet";
+import { HoldingsPanel } from "./components/HoldingsPanel";
+import { HowItWorks } from "./components/HowItWorks";
+import { LogDrawer } from "./components/LogDrawer";
+import { Mark, Icon } from "./components/icons";
+import { ConnIndicator } from "./components/primitives";
+import { WalletButton } from "./components/WalletButton";
+import { useWallet } from "./client/WalletContext";
 
+type Section = "explore" | "mine" | "faucet" | "how";
+const SECTIONS: ReadonlyArray<readonly [Section, string]> = [
+  ["explore", "Explore"],
+  ["mine", "My Presales"],
+  ["faucet", "Faucet"],
+  ["how", "How it works"],
+];
+
+/**
+ * Buyer-first presale page. A reference-style pill-tab header switches between the
+ * Explore (browse + buy any tracked presale), My Presales (holdings + deploy) and How
+ * it works sections. Every operator/test control (deploy, simulate buyers, run the
+ * batch, withdraw, cancel all) lives behind subtle contextual "Advanced" disclosures,
+ * and logs + diagnostics live in a toggleable right drawer — all hidden by default.
+ */
 export function App() {
   const { state, connected, error, loading, lastUpdated, refresh } = useHarnessState(3000);
-  const [tab, setTab] = useState<TabId>("deploy");
+  const { networkId } = useWallet();
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [section, setSection] = useState<Section>("explore");
+
+  // No faucet on mainnet — you don't faucet real funds.
+  const sections = SECTIONS.filter(([id]) => !(id === "faucet" && networkId === "mainnet"));
+
+  const hero =
+    section === "explore"
+      ? { t: "Explore presales", s: "Browse and buy any presale this node tracks. New sales appear automatically when deployed." }
+      : section === "mine"
+        ? { t: "My Presales", s: "Your holdings and refunds — or deploy a new presale." }
+        : section === "faucet"
+          ? { t: "Faucet", s: "Get NIGHT to spend on a presale." }
+          : { t: "How it works", s: "The shielded presale lifecycle, end to end." };
 
   return (
     <div className="app">
-      <header className="topbar">
-        <div className="topbar__brand">
-          <span className="topbar__logo" aria-hidden>
-            ◐
+      <header className="appbar">
+        <div className="appbar__inner">
+          <span className="brand" title="ZSwap presale">
+            <Mark size={26} />
+            <span style={{ display: "flex", flexDirection: "column", lineHeight: 1, gap: 2 }}>
+              <span className="brand__eyebrow">zswap</span>
+              <span className="zs-mark-word">pre<b>sale</b></span>
+            </span>
           </span>
-          <div>
-            <h1 className="topbar__title">Midnight Preorder</h1>
-            <p className="topbar__sub">Settlement ops dashboard · thin client for the test harness</p>
-          </div>
-        </div>
-        <div className="topbar__status">
-          <ActorLegend />
+
+          <nav className="sectionnav" role="tablist" aria-label="Sections">
+            {sections.map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                aria-selected={section === id}
+                className={`sectionnav__tab${section === id ? " is-on" : ""}`}
+                onClick={() => setSection(id)}
+              >
+                {label}
+              </button>
+            ))}
+          </nav>
+
+          <span className="appbar__spacer" />
           <ConnIndicator connected={connected} loading={loading} lastUpdated={lastUpdated} />
-          <button type="button" className="btn--ghost" onClick={refresh} title="Refresh now">
-            Refresh
+          <WalletButton />
+          <button type="button" className="zs-btn zs-btn--ghost drawer-toggle" onClick={() => setDrawerOpen(true)} title="Live activity & diagnostics">
+            <Icon.list /> Logs
           </button>
         </div>
       </header>
 
       {!connected ? (
-        <div className="banner banner--error" role="alert">
-          <strong>Harness not connected.</strong>{" "}
+        <div className="banner" role="alert">
+          <strong>Backend not connected.</strong>{" "}
           {loading ? (
-            "Connecting to the harness on /api…"
+            "Connecting to the presale services…"
           ) : (
             <>
-              Could not reach the test harness at <code>/api</code> (proxied to{" "}
-              <code>http://127.0.0.1:3340</code>). Start it, then this dashboard reconnects automatically.
+              Could not reach the presale backend (the sync-node at <code>/sync</code> + operator at <code>/api</code>).
+              Start the stack and this page reconnects automatically.
               {error ? <span className="banner__detail"> {error}</span> : null}
             </>
           )}
         </div>
       ) : null}
 
-      <main className="shell">
-        <section className="shell__main">
-          <TabNav active={tab} onSelect={setTab} />
-          <div className="shell__panels" role="tabpanel">
-            {tab === "deploy" ? <DeployTab state={state} refresh={refresh} /> : null}
-            {tab === "wallets" ? <WalletsTab state={state} refresh={refresh} /> : null}
-            {tab === "settlement" ? <SettlementTab state={state} refresh={refresh} /> : null}
-            {tab === "redeem" ? <RedeemTab state={state} refresh={refresh} /> : null}
-          </div>
-        </section>
+      <main className="main">
+        {/* Gate on the first state snapshot so the contextual disclosures mount with
+            real campaign data (defaultOpen={!campaign} would otherwise latch open
+            against the pre-poll null state). */}
+        {state ? (
+          <>
+            <div className="hero">
+              <div>
+                <h1 className="hero__title">{hero.t}</h1>
+                <div className="hero__sub">{hero.s}</div>
+              </div>
+            </div>
 
-        <ChainColumn
-          state={state}
-          connected={connected}
-          loading={loading}
-          lastUpdated={lastUpdated}
-          refresh={refresh}
-        />
+            {section === "explore" ? (
+              <ExplorePresales globalState={state} refreshGlobal={refresh} />
+            ) : section === "mine" ? (
+              <div className="col-narrow">
+                <HoldingsPanel />
+                <DeployPresale state={state} refresh={refresh} />
+              </div>
+            ) : section === "faucet" ? (
+              <div className="col-narrow">
+                <Faucet />
+              </div>
+            ) : (
+              <div className="col-narrow">
+                <HowItWorks state={state} />
+              </div>
+            )}
+          </>
+        ) : (
+          <p className="note" style={{ textAlign: "center", padding: "80px 0" }}>
+            {connected || loading ? "Loading the presale…" : "Waiting for the backend…"}
+          </p>
+        )}
       </main>
 
-      <footer className="footer">
-        Polls <code>GET /api/state</code> every 3s · all Midnight/ZSwap/wallet operations run server-side in the
-        harness. Writes live in the actor tabs; the right column is read-only chain state.
-      </footer>
-    </div>
-  );
-}
-
-// ── Tabs (one per actor view) ───────────────────────────────────────────────
-// A thin header tags each tab with its driving actor + a one-line description,
-// then renders the existing panels unchanged underneath.
-
-type TabProps = {
-  state: ReturnType<typeof useHarnessState>["state"];
-  refresh: () => void;
-};
-
-function TabHeader({ actor, children }: { actor: Parameters<typeof ActorChip>[0]["actor"]; children: ReactNode }) {
-  return (
-    <div className={`tabhead tabhead--${actor}`}>
-      <ActorChip actor={actor} />
-      <span className="tabhead__text">{children}</span>
-    </div>
-  );
-}
-
-function DeployTab({ state, refresh }: TabProps) {
-  return (
-    <div className="tabview" data-actor="operator">
-      <TabHeader actor="operator">The operator deploys the campaign contract and names its ticket / token.</TabHeader>
-      <DeployPanel state={state} onChange={refresh} />
-    </div>
-  );
-}
-
-function WalletsTab({ state, refresh }: TabProps) {
-  return (
-    <div className="tabview" data-actor="buyer">
-      <TabHeader actor="buyer">
-        Buyers hold NIGHT and intended ticket counts. Funders (fee-payers) are shown distinctly with a DUST
-        indicator.
-      </TabHeader>
-      <WalletsPanel state={state} onChange={refresh} />
-    </div>
-  );
-}
-
-function SettlementTab({ state, refresh }: TabProps) {
-  return (
-    <div className="tabview" data-actor="operator">
-      <TabHeader actor="operator">
-        The operator gathers funded buyers, builds their offers, then settles them in ≤16-buyer batches.
-      </TabHeader>
-      <OffersPanel state={state} onChange={refresh} />
-      <SettlePanel state={state} onChange={refresh} />
-    </div>
-  );
-}
-
-function RedeemTab({ state, refresh }: TabProps) {
-  return (
-    <div className="tabview" data-actor="buyer">
-      <TabHeader actor="buyer">Once the campaign completes, buyers redeem their tickets for tokens.</TabHeader>
-      <RedeemPanel state={state} onChange={refresh} />
+      <LogDrawer open={drawerOpen} onClose={() => setDrawerOpen(false)} state={state} />
     </div>
   );
 }

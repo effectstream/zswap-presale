@@ -84,9 +84,21 @@ export default {
     },
 
     {
-      name: "harness",
-      description: "Preorder test-harness API — wallets, batch ZSwaps, settle, redeem (port 3340)",
-      args: ["run", "packages/harness/server.ts"],
+      name: "balancer",
+      description: "Balancing-adapter batcher — pays DUST fees + submits the operator's proven txs (port 3334)",
+      args: ["run", "packages/batcher/batcher.dev.ts"],
+      waitToExit: false,
+      type: "system-dependency",
+      env: { MIDNIGHT_STORAGE_PASSWORD: "YourPasswordMy1!" },
+      link: "http://localhost:3334",
+      stopProcessAtPort: [3334],
+      dependsOn: [...midnightDeps],
+    },
+
+    {
+      name: "operator",
+      description: "Presale operator/intermediary service — deploy, exchange/cancel/withdraw, dev faucet (port 3340)",
+      args: ["run", "packages/operator/server.ts"],
       waitToExit: false,
       type: "system-dependency",
       env: { MIDNIGHT_STORAGE_PASSWORD: "YourPasswordMy1!" },
@@ -97,7 +109,7 @@ export default {
 
     {
       name: "frontend",
-      description: "Test-harness dashboard (port 10599); proxies /api → harness :3340",
+      description: "Presale dApp (port 10599); proxies /api → operator :3340, /sync → node, /balancer → batcher",
       cwd: path.join(root, "packages/frontend"),
       args: ["run", "dev"],
       waitToExit: false,

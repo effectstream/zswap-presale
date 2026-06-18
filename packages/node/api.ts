@@ -3,12 +3,19 @@ import type { StartConfigApiRouter } from "@effectstream/runtime";
 import {
   getCampaign,
   getCampaigns,
-  getSettlements,
+  getExchanges,
+  upsertCampaign,
+  insertTrackedContract,
+  isNullifierSpent,
+  isKnownRoot,
 } from "@midnight-preorder/database";
 
 import { midnightContract } from "./env.ts";
 import { midnightNetworkConfig } from "@effectstream/midnight-contracts/midnight-env";
-import { eventBus } from "./event-bus.ts";
+import { eventBus, emitAppEvent } from "./event-bus.ts";
+import { readCampaignFor, campaignUpsertParams } from "./contract-reader.ts";
+import { startTrackedContractsPoller } from "./poller.ts";
+import { startKnownRootsPoller } from "./known-roots.ts";
 
 // All routes are GET-only — every write to the DB happens in the state machine
 // (deterministic replay). The owner/operator service (packages/batcher) is what
@@ -22,18 +29,35 @@ export const apiRouter: StartConfigApiRouter = async function (
     return await getCampaigns.run(undefined, dbConn);
   });
 
-  // GET /api/campaign — the campaign for the deployed contract (current progress).
-  server.get("/api/campaign", async () => {
-    if (!midnightContract) throw new Error("Midnight contract metadata is not available");
-    const rows = await getCampaign.run(
-      { contract_address: midnightContract.contractAddress },
-      dbConn,
-    );
+  // GET /api/campaign[?contract=<addr>] — one campaign (defaults to the boot contract).
+  server.get("/api/campaign", async (request: any) => {
+    const addr = (request?.query ?? {}).contract ?? midnightContract?.contractAddress;
+    if (!addr) throw new Error("No contract address (deploy or track a presale first)");
+    const rows = await getCampaign.run({ contract_address: addr }, dbConn);
     return rows[0] ?? null;
   });
 
-  // GET /api/settlements — batch-settlement history (the "X blocks to complete N").
-  server.get("/api/settlements", async (request: any) => {
+  // POST /api/contracts {address} — register a contract to track. Validates by
+  // decoding its on-chain ledger via the indexer (readCampaignFor → null = invalid),
+  // then persists it + upserts its campaign immediately; the poller keeps it fresh.
+  // (Mirrors zswap-da's /api/zswap/submit validate→store→display shape.)
+  server.post("/api/contracts", async (request: any, reply: any) => {
+    const body = request?.body ?? {};
+    const address = String(body.address ?? body.contractAddress ?? "").trim();
+    if (!address) return reply.code(400).send({ error: "address required" });
+    const c = await readCampaignFor(address);
+    if (!c) {
+      return reply.code(400).send({ error: "INVALID_CONTRACT", reason: "not a deployed ZSwapPresale contract" });
+    }
+    await insertTrackedContract.run({ contract_address: address, label: String(body.label ?? "") }, dbConn);
+    await upsertCampaign.run(campaignUpsertParams(address, c), dbConn);
+    emitAppEvent({ type: "contract_tracked", contractAddress: address });
+    const rows = await getCampaign.run({ contract_address: address }, dbConn);
+    return rows[0] ?? null;
+  });
+
+  // GET /api/exchanges — batch-exchange history (the "X blocks to sell N TOKENX").
+  server.get("/api/exchanges", async (request: any) => {
     const query = request?.query ?? {};
     let limit = Number.parseInt((query as any).limit ?? "", 10);
     if (!Number.isFinite(limit) || limit <= 0) limit = 100;
@@ -42,24 +66,48 @@ export const apiRouter: StartConfigApiRouter = async function (
     if (!Number.isFinite(offset) || offset < 0) offset = 0;
 
     const addr = (query as any).contract ?? midnightContract?.contractAddress;
-    if (!addr) throw new Error("No contract address (deploy the campaign first)");
-    return await getSettlements.run(
+    if (!addr) throw new Error("No contract address (deploy the presale first)");
+    return await getExchanges.run(
       { contract_address: addr, limit, offset },
       dbConn,
     );
   });
 
-  // GET /api/midnight/config — public Midnight endpoints the browser buyer flow needs.
-  server.get("/api/midnight/config", async () => {
-    if (!midnightContract) throw new Error("Midnight contract metadata is not available");
+  // GET /api/midnight/config[?contract=<addr>] — public Midnight endpoints the browser
+  // buyer flow needs, targetable at a specific tracked contract (defaults to boot).
+  server.get("/api/midnight/config", async (request: any) => {
+    const addr = (request?.query ?? {}).contract ?? midnightContract?.contractAddress;
+    if (!addr) throw new Error("No contract address (deploy or track a presale first)");
     return {
-      contractAddress: midnightContract.contractAddress,
+      contractAddress: addr,
       indexerUri: midnightNetworkConfig.indexer,
       indexerWsUri: midnightNetworkConfig.indexerWS,
       proofServerUri: midnightNetworkConfig.proofServer,
       networkId: midnightNetworkConfig.id,
     };
   });
+
+  // ── Phase 4B liveness lookups (the offer validator queries these) ──
+  // GET /api/liveness/nullifier?n=<hex> — is this shielded nullifier already spent on chain?
+  server.get("/api/liveness/nullifier", async (request: any) => {
+    const n = String((request?.query ?? {}).n ?? "").replace(/^0x/i, "").toLowerCase();
+    if (!n) return { spent: false };
+    const rows = await isNullifierSpent.run({ nullifier: n }, dbConn);
+    return { spent: rows.length > 0 };
+  });
+
+  // GET /api/liveness/root?root=<hex> — is this merkle root a known recent chain root?
+  server.get("/api/liveness/root", async (request: any) => {
+    const root = String((request?.query ?? {}).root ?? "").replace(/^0x/i, "").toLowerCase();
+    if (!root) return { known: false };
+    const rows = await isKnownRoot.run({ root }, dbConn);
+    return { known: rows.length > 0 };
+  });
+
+  // Refresh user-tracked contracts on an interval (the boot contract uses the STM).
+  startTrackedContractsPoller(dbConn);
+  // Maintain the windowed known_roots set from the indexer (Phase 4B root-known liveness).
+  startKnownRootsPoller(dbConn);
 
   // GET /api/events — SSE stream of settlement/campaign lifecycle events.
   server.get("/api/events", async (request: any, reply: any) => {

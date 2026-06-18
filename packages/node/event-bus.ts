@@ -2,14 +2,15 @@ import { EventEmitter } from "node:events";
 
 export type AppEvent =
   | {
-      type: "settlement";
+      type: "exchange";
       contractAddress: string;
-      settlements: number;
-      ticketsMinted: string;
+      exchangeCount: number;
+      tokensSold: string;
       nightReceived: string;
       status: string;
     }
-  | { type: "campaign_complete"; contractAddress: string };
+  | { type: "sale_locked"; contractAddress: string }
+  | { type: "contract_tracked"; contractAddress: string };
 
 export const eventBus = new EventEmitter();
 eventBus.setMaxListeners(50);
