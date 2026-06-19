@@ -56,6 +56,32 @@ export function mapTrackedCampaign(row: Record<string, unknown> | null | undefin
   };
 }
 
+/** A pending (committed, not-yet-settled) buyer offer from the node's durable table. */
+export interface PendingOffer {
+  id: string;
+  tokens: number;
+  night: number;
+  buyerAddress?: string;
+}
+
+/** Pending offers for a contract (GET /sync/api/offers/pending). Drives the "committed"
+ *  progress + the buyer's own committed-tokens line — these are commitments awaiting the
+ *  90% batch, so they don't show in the on-chain tokensSold yet. */
+export async function listPendingOffers(contractAddress: string, signal?: AbortSignal): Promise<PendingOffer[]> {
+  const res = await fetch(`${SYNC_BASE}/api/offers/pending?contract=${encodeURIComponent(contractAddress)}`, {
+    headers: { Accept: "application/json" },
+    signal,
+  });
+  if (!res.ok) throw new Error(`pending offers: ${res.status} ${res.statusText}`);
+  const rows = (await res.json()) as Array<Record<string, unknown>>;
+  return (Array.isArray(rows) ? rows : []).map((r) => ({
+    id: String(r.id),
+    tokens: num(r.tokens),
+    night: num(r.night),
+    buyerAddress: typeof r.buyerAddress === "string" ? r.buyerAddress : undefined,
+  }));
+}
+
 /** List every campaign the sync-node has indexed (boot contract + user-tracked). */
 export async function listCampaigns(signal?: AbortSignal): Promise<TrackedCampaign[]> {
   const res = await fetch(`${SYNC_BASE}/api/campaigns`, { headers: { Accept: "application/json" }, signal });

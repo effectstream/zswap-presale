@@ -262,6 +262,8 @@ h1, h2, h3, p { margin: 0; }
 .prog__track { height: 7px; border-radius: 4px; background: var(--surface-3); overflow: hidden; position: relative; }
 .prog__fill { height: 100%; border-radius: 4px; background: var(--accent); transition: width .4s; }
 .prog__fill--full { background: var(--pos); }
+/* committed-but-not-settled segment, stacked after the solid sold fill */
+.prog__fill--committed { position: absolute; top: 0; height: 100%; background: var(--accent); opacity: .33; border-radius: 4px; transition: width .4s, left .4s; }
 .prog__marker { position: absolute; top: -2px; bottom: -2px; width: 2px; background: var(--ink-3); opacity: .55; }
 .prog__legend { display: flex; justify-content: space-between; margin-top: 6px; font-size: 11.5px; color: var(--ink-3); }
 .prog__pct { font-weight: 700; }

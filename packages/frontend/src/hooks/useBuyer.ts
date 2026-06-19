@@ -35,6 +35,8 @@ export interface UseBuyer {
   committedTokens: number;
   /** NIGHT committed in pending offers. */
   committedNight: number;
+  /** TOTAL TOKENX committed across ALL buyers — drives the global progress bar. */
+  globalCommittedTokens: number;
   /** Buy `qty` tickets — creates+funds a wallet, builds the offer, settles if past 90%. */
   prepurchase: (qty: number) => Promise<void>;
   /** Return one of my holdings for a NIGHT refund (while open). */
@@ -59,6 +61,12 @@ export function useBuyer(state: HarnessState | null, refresh: () => void, target
   // TOKENX held in the persistent wallet for the targeted contract (read from the
   // wallet itself, not operator state). Set after a buy + on contract change.
   const [heldTokens, setHeldTokens] = useState(0);
+  // Committed (pending) offers awaiting the 90% batch: mine (the holds line) + the global
+  // total (the bar). These are NOT yet in on-chain tokensSold, so without this a commit
+  // would leave the bar at 0 — see the pending-offers poll below.
+  const [committedTokens, setCommittedTokens] = useState(0);
+  const [committedNight, setCommittedNight] = useState(0);
+  const [globalCommittedTokens, setGlobalCommittedTokens] = useState(0);
 
   useEffect(() => {
     try {
@@ -88,11 +96,42 @@ export function useBuyer(state: HarnessState | null, refresh: () => void, target
     };
   }, [targetContract, done]);
 
-  // No pre-90% "commit" flow in chain-only — holdings settle immediately on buy.
+  // Pre-90% commits POST a proved offer to the node's durable table (it settles at the 90%
+  // batch — NOT yet in on-chain tokensSold). Poll it so the UI reflects commitments: the
+  // global total drives the progress bar; mine (matched by buyer address) drives the holds line.
+  useEffect(() => {
+    if (!targetContract) {
+      setCommittedTokens(0);
+      setCommittedNight(0);
+      setGlobalCommittedTokens(0);
+      return;
+    }
+    let cancelled = false;
+    const tick = async () => {
+      try {
+        const { listPendingOffers } = await import("../client/syncApi");
+        const { walletAddress } = await import("../client/walletStore");
+        const offers = await listPendingOffers(targetContract);
+        if (cancelled) return;
+        const mine = walletAddress();
+        const myOffers = mine ? offers.filter((o) => o.buyerAddress === mine) : [];
+        setGlobalCommittedTokens(offers.reduce((a, o) => a + o.tokens, 0));
+        setCommittedTokens(myOffers.reduce((a, o) => a + o.tokens, 0));
+        setCommittedNight(myOffers.reduce((a, o) => a + o.night, 0));
+      } catch {
+        /* keep last known on a transient read error */
+      }
+    };
+    void tick();
+    const handle = setInterval(() => void tick(), 5000);
+    return () => {
+      cancelled = true;
+      clearInterval(handle);
+    };
+  }, [targetContract, done]);
+
   const myWallets: Wallet[] = [];
   const myPending: Offer[] = [];
-  const committedTokens = 0;
-  const committedNight = 0;
 
   const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -175,6 +214,7 @@ export function useBuyer(state: HarnessState | null, refresh: () => void, target
     heldTokens,
     committedTokens,
     committedNight,
+    globalCommittedTokens,
     prepurchase,
     cancelHolding,
     cancelAll,
