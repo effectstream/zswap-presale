@@ -42,8 +42,7 @@ import {
 } from "./midnight.ts";
 import { getMasterProviders } from "./wallet-manager.ts";
 import { checkImbalances, deserializeProvenBuyerOffer } from "./exchange.ts";
-import { verifyOfferWellFormed, collectNullifiers } from "./validator.ts";
-import { extractOfferInputRoots } from "./extract-root.ts";
+import { validateProvenOffer } from "@midnight-preorder/engine/core";
 
 // The sync-node's liveness API (Phase 4B): spent_nullifiers (Midnight:Nullifier primitive)
 // + known_roots (the known-roots poller). Default the dev sync-node port.
@@ -86,9 +85,11 @@ export async function buildProvenBuyerOffer(
 
   // A bare offer transaction (no contract call) — unbalanced on its own; it only nets
   // once merged with the contract's `exchange` (which mints TOKENX + banks the NIGHT).
+  // BOUND ("binding") wire form (matches Lace makeIntent): bind before serializing so the
+  // operator merges it binding⊕binding into the bound exchange call.
   const unprovenBuyerTx: any = Transaction.fromParts("undeployed", buyerLegs, undefined, undefined);
   const proven = await providers.proofProvider.proveTx(unprovenBuyerTx);
-  return proven.serialize() as Uint8Array;
+  return proven.bind().serialize() as Uint8Array;
 }
 
 /**
@@ -109,15 +110,8 @@ export function validatePostedOffer(
   night: bigint,
   contractAddress: string,
 ): { nullifiers: string[]; inputRoots: string[] } {
-  if (tokens <= 0n) throw new Error("tokens must be > 0");
-  const tx = deserializeProvenBuyerOffer(provenTx); // throws on a malformed / wrong-stage blob
-  const TOKENX_COLOR: RawTokenType = tokenXColor(contractAddress);
-  const seg = checkImbalances(tx, SEGMENT, NIGHT_COLOR, TOKENX_COLOR);
-  if (seg.a !== night) throw new Error(`offer NIGHT delta ${seg.a} != expected +${night} (price·tokens)`);
-  if (seg.b !== -tokens) throw new Error(`offer TOKENX delta ${seg.b} != expected -${tokens}`);
-  // Crypto: verify the ZK proofs (rejects forged offers that would inflate the 90% count).
-  verifyOfferWellFormed(tx, new Date());
-  return { nullifiers: collectNullifiers(tx), inputRoots: extractOfferInputRoots(tx) };
+  // Single source of truth lives in the engine (shared with the sync-node DA ingestion).
+  return validateProvenOffer(provenTx, tokens, night, contractAddress);
 }
 
 async function nodeJson(path: string): Promise<any> {
@@ -231,14 +225,18 @@ export async function exchangeProvenBuyerOffers(
   const intent = Intent.new(new Date(Date.now() + 60 * 60_000)).addCall(proto);
   const exchangeUnproven: any = Transaction.fromParts("undeployed", builtTx.guaranteedOffer, undefined, intent);
 
-  // ── Prove the exchange call ALONE (unbalanced), then MERGE the proven buyer offers ──
+  // ── Prove the exchange call ALONE (unbalanced), BIND it, then MERGE the bound buyer offers ──
+  // Buyer offers are BOUND ("binding") — merge requires both sides at the same binding
+  // stage, so bind the proven exchange first, then merge binding⊕binding (merge sums the
+  // binding randomness and the result stays validly bound; the merged tx nets to 0).
   emit("exchange", `real-buyer: proving the gated exchange call (totalToken=${totalToken}, totalNight=${totalNight})…`);
-  let merged: any = await providers.proofProvider.proveTx(exchangeUnproven);
+  const provenExchange: any = await providers.proofProvider.proveTx(exchangeUnproven);
+  let merged: any = provenExchange.bind();
   for (const raw of serializedBuyerTxs) {
     const buyerTx = deserializeProvenBuyerOffer(raw);
     merged = merged.merge(buyerTx);
   }
-  emit("exchange", `real-buyer: merged the exchange call with ${serializedBuyerTxs.length} proven buyer offer(s)`);
+  emit("exchange", `real-buyer: merged the exchange call with ${serializedBuyerTxs.length} bound buyer offer(s)`);
 
   // ── Pre-flight: NIGHT + TOKENX both net to 0 in segment 0 ──
   const seg = checkImbalances(merged, SEGMENT, NIGHT_COLOR, TOKENX_COLOR);
@@ -246,8 +244,8 @@ export async function exchangeProvenBuyerOffers(
   if (seg.a !== 0n) throw new Error(`NIGHT does not net to 0 in segment 0 (got ${seg.a})`);
   if (seg.b !== 0n) throw new Error(`TOKENX does not net to 0 in segment 0 (got ${seg.b})`);
 
-  emit("exchange", "real-buyer: merged tx assembled; forwarding to the balancing batcher (DUST + submit)…");
-  const blockHash = await submitViaBalancer(merged);
+  emit("exchange", "real-buyer: merged tx assembled (bound); forwarding to the balancing batcher (DUST + submit)…");
+  const blockHash = await submitViaBalancer(merged, { txStage: "finalized" });
   emit("exchange", `real-buyer: SUBMITTED via balancer: ${blockHash}`, { blockHash });
   return { blockHash, totalToken, totalNight, buyers: serializedBuyerTxs.length };
 }

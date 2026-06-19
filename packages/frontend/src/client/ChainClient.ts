@@ -98,32 +98,73 @@ async function clientExchange(totalToken: bigint, contractAddress?: string): Pro
 
 /** Pre-90% (gated) buyer commit: the persistent browser wallet builds + proves its OWN
     unbalanced NIGHT→TOKENX offer (with change) and POSTs the serialized proven bytes to
-    the operator (POST /api/offers). The operator merges it into the gated `exchange` at
-    the 90% batch. The buyer spends from its faucet-funded NIGHT; it never holds the
-    intermediary secret. */
+    the sync node (POST /sync/api/offers), which validates it (crypto + segment-0 deltas +
+    chain liveness) and stores it in the durable offers table. The operator's batcher reads
+    that table and merges the offer into the gated `exchange` at the 90% batch. The buyer
+    spends faucet-funded NIGHT; it never holds the intermediary secret. */
 async function clientPostOffer(totalToken: bigint, contractAddress?: string): Promise<{
   offerId: string;
   tokens: string;
   night: string;
   shieldedAddress?: string;
 }> {
-  const { fetchMidnightConfig, readContractLedger, buildBuyerOffer } = await import("@midnight-preorder/engine/browser");
-  const { getWallet } = await import("./walletStore");
-  const cfg = await fetchMidnightConfig(contractAddress);
-  const ledger = await readContractLedger(cfg);
+  const eng = await import("@midnight-preorder/engine/browser");
+  const { getActiveWallet, getWallet } = await import("./walletStore");
+  const cfg = await eng.fetchMidnightConfig(contractAddress);
+  const ledger = await eng.readContractLedger(cfg);
   const price = BigInt(ledger?.price ?? "0");
   const totalNight = price * totalToken;
 
-  const wallet = await getWallet(cfg);
-  const { provenTxHex, shieldedAddress } = await buildBuyerOffer(wallet, cfg, totalToken, totalNight);
-  const res = await fetch("/api/offers", {
+  // Build the buyer's unbalanced NIGHT→TOKENX offer with the ACTIVE wallet. Injected (Lace)
+  // uses makeIntent({payFees:false}); the local seed wallet hand-builds + proves. Both emit
+  // a BOUND ("binding") offer the operator merges into the gated/ungated `exchange`.
+  const aw = getActiveWallet();
+  let provenTxHex: string;
+  let shieldedAddress: string | undefined;
+  if (aw?.kind === "injected") {
+    provenTxHex = await eng.buildBuyOfferViaConnector(aw.wallet, cfg.contractAddress, totalToken, totalNight);
+    shieldedAddress = aw.wallet.shieldedAddress;
+  } else {
+    const wallet = await getWallet(cfg);
+    const r = await eng.buildBuyerOffer(wallet, cfg, totalToken, totalNight);
+    provenTxHex = r.provenTxHex;
+    shieldedAddress = r.shieldedAddress;
+  }
+  const res = await fetch("/sync/api/offers", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ tokens: Number(totalToken), provenTx: provenTxHex, buyerAddress: shieldedAddress }),
+    body: JSON.stringify({ tokens: Number(totalToken), provenTx: provenTxHex, buyerAddress: shieldedAddress, contractAddress: cfg.contractAddress, kind: "buy" }),
   });
   const text = await res.text();
-  if (!res.ok) throw new Error(`POST /api/offers ${res.status}: ${text.slice(0, 300)}`);
+  if (!res.ok) throw new Error(`POST /sync/api/offers ${res.status}: ${text.slice(0, 300)}`);
   return { ...(JSON.parse(text) as { offerId: string; tokens: string; night: string }), shieldedAddress };
+}
+
+/** Build a CANCEL/refund offer (TOKENX → NIGHT) with the connected injected wallet + POST it.
+    The operator settles it immediately via the contract's `cancel` circuit. Injected-only:
+    the local seed wallet's refund path stays the operator `cancel` (api.cancel). */
+async function clientPostCancel(totalToken: bigint, contractAddress?: string): Promise<{
+  offerId: string;
+  shieldedAddress?: string;
+}> {
+  const eng = await import("@midnight-preorder/engine/browser");
+  const { getActiveWallet } = await import("./walletStore");
+  const cfg = await eng.fetchMidnightConfig(contractAddress);
+  const ledger = await eng.readContractLedger(cfg);
+  const price = BigInt(ledger?.price ?? "0");
+  const totalNight = price * totalToken;
+
+  const aw = getActiveWallet();
+  if (aw?.kind !== "injected") throw new Error("refund requires the browser wallet (Lace)");
+  const provenTxHex = await eng.buildCancelOfferViaConnector(aw.wallet, cfg.contractAddress, totalToken, totalNight);
+  const res = await fetch("/sync/api/offers", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ tokens: Number(totalToken), provenTx: provenTxHex, buyerAddress: aw.wallet.shieldedAddress, contractAddress: cfg.contractAddress, kind: "cancel" }),
+  });
+  const text = await res.text();
+  if (!res.ok) throw new Error(`POST /sync/api/offers ${res.status}: ${text.slice(0, 300)}`);
+  return { ...(JSON.parse(text) as { offerId: string }), shieldedAddress: aw.wallet.shieldedAddress };
 }
 
 export const presaleClient: PresaleClient = {
@@ -192,6 +233,12 @@ export const presaleClient: PresaleClient = {
       the gated exchange at the 90% batch. */
   async postOffer(qty: number, contractAddress?: string): Promise<unknown> {
     return clientPostOffer(BigInt(qty), contractAddress);
+  },
+
+  /** Buyer refund (injected wallet): POST a TOKENX→NIGHT cancel offer; operator settles it
+      immediately via the `cancel` circuit. */
+  async postCancel(qty: number, contractAddress?: string): Promise<unknown> {
+    return clientPostCancel(BigInt(qty), contractAddress);
   },
 
   /** Signal/diagnostic alias of buy (used by headless probes). */

@@ -43,8 +43,64 @@ import {
   type UnprovenOffer,
 } from "./midnight.ts";
 import { getMaster, getMasterProviders } from "./wallet-manager.ts";
+import { deserializeProvenBuyerOffer } from "@midnight-preorder/engine/core";
 
 const VERIFY_TIMEOUT_MS = 180_000;
+
+// The sync node owns the durable POSTed-offer table (DA ingestion). The operator reads
+// pending offers from it (GET /api/offers/pending) and settles them after a batch lands
+// (POST /api/offers/settle). Same env var the validator uses for the node liveness API.
+const NODE_BASE = process.env["NODE_LIVENESS_BASE"] ?? process.env["SYNC_URL"] ?? "http://127.0.0.1:9999";
+
+interface PostedPending {
+  id: string;
+  tokens: bigint;
+  night: bigint;
+  provenTx: Uint8Array;
+  buyerAddress?: string;
+}
+
+/** Fetch the node's durable pending POSTed offers for a contract (proven buyer offers the
+ *  frontend submitted). Returns [] if the node is unreachable so SIM-only flows still work. */
+async function fetchPostedPending(contractAddress: string): Promise<PostedPending[]> {
+  try {
+    const res = await fetch(
+      `${NODE_BASE}/api/offers/pending?contract=${encodeURIComponent(contractAddress)}`,
+      { signal: AbortSignal.timeout(5_000) },
+    );
+    if (!res.ok) {
+      emit("exchange", `node /api/offers/pending → ${res.status}; proceeding with SIM offers only`);
+      return [];
+    }
+    const rows: any[] = await res.json();
+    return rows.map((r) => ({
+      id: String(r.id),
+      tokens: BigInt(r.tokens),
+      night: BigInt(r.night),
+      provenTx: new Uint8Array(Buffer.from(String(r.provenTx), "hex")),
+      buyerAddress: r.buyerAddress ?? undefined,
+    }));
+  } catch (e) {
+    emit("exchange", `could not reach node for posted offers (${e instanceof Error ? e.message : e}); SIM offers only`);
+    return [];
+  }
+}
+
+/** Settle (delete) POSTed offers on the node after their batch lands on-chain. Best-effort:
+ *  if it fails, the offers are reaped anyway once their input nullifier is observed spent. */
+async function settlePostedOffers(ids: string[]): Promise<void> {
+  if (!ids.length) return;
+  try {
+    const res = await fetch(`${NODE_BASE}/api/offers/settle`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ids }),
+    });
+    if (!res.ok) emit("exchange", `node /api/offers/settle → ${res.status} (offers reap on spend regardless)`);
+  } catch (e) {
+    emit("exchange", `could not settle posted offers on node (${e instanceof Error ? e.message : e}); they reap on spend`);
+  }
+}
 
 function chunk<T>(arr: T[], n: number): T[][] {
   const out: T[][] = [];
@@ -76,12 +132,22 @@ export async function exchangeAll(
   const contractAddress = store.contractAddress;
   const TOKENX_COLOR: RawTokenType = tokenXColor(contractAddress);
 
-  // Select pending exchange-offers.
-  let pending = store.pendingOffers("exchange");
+  // Pending = operator-simulated offers (still in RAM) ∪ durable POSTed offers (node table).
+  // A walletIds filter targets specific SIM wallets (manual /api/exchange), so skip posted then.
+  let simPending = store.pendingOffers("exchange");
+  let postedPending: PostedPending[] = [];
   if (walletIds && walletIds.length) {
     const set = new Set(walletIds);
-    pending = pending.filter((o) => set.has(o.walletId));
+    simPending = simPending.filter((o) => set.has(o.walletId));
+  } else {
+    postedPending = await fetchPostedPending(contractAddress);
   }
+  // SIM items stay as live store OfferRecord refs (so status updates persist); POSTed items
+  // are plain objects carrying the proven bytes + the node offer id to settle after landing.
+  const pending: Array<{ walletId: string; tokens: bigint; night: bigint; provenTx?: Uint8Array; nodeOfferId?: string; status?: string }> = [
+    ...simPending,
+    ...postedPending.map((p) => ({ walletId: `posted-${p.id}`, tokens: p.tokens, night: p.night, provenTx: p.provenTx, nodeOfferId: p.id })),
+  ];
   if (!pending.length) throw new Error("no pending exchange offers to exchange");
 
   const batches = chunk(pending, BATCH_LIMIT);
@@ -113,8 +179,13 @@ export async function exchangeAll(
       blockHash,
     });
 
-    // Mark offers exchanged, record the exchange.
-    for (const o of batch) o.status = "exchanged";
+    // Mark SIM offers exchanged in the store; settle (delete) POSTed offers on the node.
+    const settledNodeIds: string[] = [];
+    for (const o of batch) {
+      if (o.nodeOfferId) settledNodeIds.push(o.nodeOfferId);
+      else o.status = "exchanged";
+    }
+    await settlePostedOffers(settledNodeIds);
     const rec: ExchangeRecord = {
       id: store.nextExchangeId(),
       buyers: batch.map((o) => o.walletId),
@@ -144,7 +215,7 @@ async function exchangeOneBatch(
   TOKENX_COLOR: RawTokenType,
   totalToken: bigint,
   totalNight: bigint,
-  batch: { walletId: string; tokens: bigint; night: bigint }[],
+  batch: { walletId: string; tokens: bigint; night: bigint; provenTx?: Uint8Array; nodeOfferId?: string }[],
   opts?: { overrideIntermediarySecret?: Uint8Array },
 ): Promise<string> {
   if (!store.secrets) throw new Error("exchange: no deploy secrets on store (redeploy first)");
@@ -242,12 +313,17 @@ async function exchangeOneBatch(
       : buyerLegs;
   }
 
-  // ── Prove the exchange call (+ any SIM legs), then MERGE the POSTed proven offers ──
+  // ── Prove the exchange call (+ any SIM legs), BIND it, then MERGE the POSTed bound offers ──
+  // Buyer offers are BOUND ("binding") — Lace makeIntent + our builders bind before
+  // serializing — and merge requires both sides at the same binding stage. So bind the
+  // proven exchange (with any SIM legs folded in), then merge binding⊕binding (merge sums
+  // the binding randomness, staying validly bound).
   emit("exchange", "proving combined exchange tx…");
-  let merged: any = await providers.proofProvider.proveTx(exchangeUnproven);
+  const provenExchange: any = await providers.proofProvider.proveTx(exchangeUnproven);
+  let merged: any = provenExchange.bind();
   for (const raw of postedProvenTxs) merged = merged.merge(deserializeProvenBuyerOffer(raw));
   if (postedProvenTxs.length) {
-    emit("exchange", `merged ${postedProvenTxs.length} POSTed proven buyer offer(s) into the exchange`);
+    emit("exchange", `merged ${postedProvenTxs.length} POSTed bound buyer offer(s) into the exchange`);
   }
 
   // ── Pre-flight: NIGHT and TOKENX must BOTH net to 0 in segment 0 (H1) ──
@@ -257,18 +333,17 @@ async function exchangeOneBatch(
   if (seg.a !== 0n) throw new Error(`NIGHT does not net to 0 in segment 0 (got ${seg.a})`);
   if (seg.b !== 0n) throw new Error(`TOKENX does not net to 0 in segment 0 (got ${seg.b})`);
 
-  // ── Forward to the balancing batcher (it pays DUST + submits) ──
-  emit("exchange", "combined tx proven; forwarding to the balancing batcher (DUST + submit)…");
-  const blockHash = await submitViaBalancer(merged);
+  // ── Forward to the balancing batcher (it pays DUST + submits the now-bound tx) ──
+  emit("exchange", "combined tx proven + bound; forwarding to the balancing batcher (DUST + submit)…");
+  const blockHash = await submitViaBalancer(merged, { txStage: "finalized" });
   emit("exchange", `EXCHANGE SUBMITTED via balancer: ${blockHash}`, { blockHash });
   return blockHash;
 }
 
-/** Deserialize a proven, "unbound" buyer offer from POSTed bytes (the markers the
- *  balancing adapter uses for an unbound, proven tx). */
-export function deserializeProvenBuyerOffer(raw: Uint8Array): any {
-  return (Transaction as any).deserialize("signature", "proof", "pre-binding", raw);
-}
+// deserializeProvenBuyerOffer moved to @midnight-preorder/engine/core (shared with the
+// sync-node DA ingestion); re-exported here so existing importers (real-buyer.ts, the
+// spike, and this file's own merge below) keep working unchanged.
+export { deserializeProvenBuyerOffer };
 
 /**
  * Auto-batch trigger (lifecycle step D) — the documented replacement for the manual
@@ -293,14 +368,19 @@ export async function autoBatchIfReady(): Promise<BatchResult[] | null> {
   if (campaign.threshold90 <= 0n) return null; // gate-free sale — buyers self-serve from block one
   if (campaign.tokensSold >= campaign.threshold90) return null; // already past 90% (self-serve phase)
 
-  const pending = store.pendingOffers("exchange");
-  const pendingTokens = pending.reduce((a, o) => a + o.tokens, 0n);
+  // Accumulation now spans BOTH the operator's SIM offers (RAM) and the durable POSTed
+  // offers in the node table — the node-owned DA layer the FUTURE-block comment described.
+  const simPending = store.pendingOffers("exchange");
+  const postedPending = await fetchPostedPending(store.contractAddress);
+  const pendingTokens =
+    simPending.reduce((a, o) => a + o.tokens, 0n) + postedPending.reduce((a, o) => a + o.tokens, 0n);
+  const pendingCount = simPending.length + postedPending.length;
   if (campaign.tokensSold + pendingTokens < campaign.threshold90) return null; // < 90% accumulated yet
 
   store.autoBatchFired = true;
   emit(
     "exchange",
-    `auto-batch (90%): ${pending.length} accumulated offer(s) = ${pendingTokens} TOKENX + ${campaign.tokensSold} sold ` +
+    `auto-batch (90%): ${pendingCount} accumulated offer(s) = ${pendingTokens} TOKENX + ${campaign.tokensSold} sold ` +
       `>= threshold90 ${campaign.threshold90} — executing the batch series (no manual button)`,
   );
   try {
@@ -309,6 +389,49 @@ export async function autoBatchIfReady(): Promise<BatchResult[] | null> {
     store.autoBatchFired = false; // failed — let the next accumulation retry
     throw e;
   }
+}
+
+/**
+ * Start the 90% settlement for a contract — the operator's "start" command, called by the
+ * sync node when committed ZSwaps cross the [90%, 100%] band (after the node durably marks
+ * the batch started in `batch_state`). Re-validates against on-chain state + the durable
+ * offer table as a guard: sale open, gated (threshold90 > 0), and
+ * `threshold90 <= sold+committed <= target`. Runs the settlement series (exchangeAll) on
+ * success; returns `{ok:false, reason}` on a band/state mismatch so the caller can reject.
+ * The node owns the fire-once guard (DB `batch_state`); the manual /api/exchange remains an
+ * override; the SIM/test path still uses `autoBatchIfReady` above.
+ */
+export async function startSettlement(
+  contractAddress?: string,
+): Promise<{ ok: true; batches: BatchResult[] } | { ok: false; reason: string }> {
+  if (contractAddress && contractAddress !== store.contractAddress) {
+    return { ok: false, reason: `operator tracks ${store.contractAddress || "(none)"}, not ${contractAddress}` };
+  }
+  const providers = await getMasterProviders();
+  const campaign = await readOnChainCampaign(providers, store.contractAddress);
+  if (!campaign) return { ok: false, reason: "could not read on-chain campaign" };
+  if (campaign.status !== 0) return { ok: false, reason: `sale not open (status ${campaign.status})` };
+  if (campaign.threshold90 <= 0n) return { ok: false, reason: "gate-free sale — no 90% batch" };
+
+  const simPending = store.pendingOffers("exchange");
+  const postedPending = await fetchPostedPending(store.contractAddress);
+  const committed =
+    simPending.reduce((a, o) => a + o.tokens, 0n) + postedPending.reduce((a, o) => a + o.tokens, 0n);
+  const total = campaign.tokensSold + committed; // sold + committed, toward target
+  if (total < campaign.threshold90) {
+    return { ok: false, reason: `below 90%: sold+committed ${total} < threshold90 ${campaign.threshold90}` };
+  }
+  if (total > campaign.targetTokens) {
+    return { ok: false, reason: `over 100%: sold+committed ${total} > target ${campaign.targetTokens}` };
+  }
+
+  emit(
+    "exchange",
+    `start settlement: ${simPending.length + postedPending.length} committed offer(s) = ${committed} TOKENX + ${campaign.tokensSold} sold ` +
+      `(threshold90 ${campaign.threshold90}, target ${campaign.targetTokens}) — executing the batch series`,
+  );
+  const batches = await exchangeAll();
+  return { ok: true, batches };
 }
 
 /** imbalances for two colors in a segment (mirrors gate.ts checkSeg). */

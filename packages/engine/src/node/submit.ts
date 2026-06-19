@@ -73,14 +73,22 @@ export async function submitToNode(finalized: any): Promise<string> {
  * returns once it's on-chain. Returns the submitted tx hash.
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export async function submitViaBalancer(provenTx: any, timeoutMs = 600_000): Promise<string> {
+export async function submitViaBalancer(
+  provenTx: any,
+  opts: { txStage?: "unbound" | "finalized"; timeoutMs?: number } = {},
+): Promise<string> {
+  // "unbound" = proven, pre-binding (the batcher binds + DUST-balances via
+  // balanceUnboundTransaction). "finalized" = already-bound tx (batcher DUST-balances via
+  // balanceFinalizedTransaction) — used when we merged BOUND buyer offers and bound first.
+  const txStage = opts.txStage ?? "unbound";
+  const timeoutMs = opts.timeoutMs ?? 600_000;
   const hex =
     "0x" + Array.from(provenTx.serialize() as Uint8Array, (b: number) => b.toString(16).padStart(2, "0")).join("");
   const body = {
     data: {
       address: "operator",
       addressType: 0,
-      input: JSON.stringify({ tx: hex, txStage: "unbound" }),
+      input: JSON.stringify({ tx: hex, txStage }),
       timestamp: new Date().toISOString(),
       target: "midnight-balancer",
     },

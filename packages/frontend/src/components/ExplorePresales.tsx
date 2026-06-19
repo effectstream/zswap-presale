@@ -215,7 +215,7 @@ function PresaleDetail({
   const buyLabel = locked
     ? "Sale locked"
     : !buyable
-      ? "Commit · settles at 90%"
+      ? "Commit to Purchase"
       : "Buy · shielded ZSwap";
 
   return (
@@ -250,6 +250,7 @@ function PresaleDetail({
       <Progress
         value={sold}
         max={target}
+        committed={buyer.globalCommittedTokens}
         marker={campaign.threshold90 > 0 ? campaign.threshold90 : undefined}
         markerLabel={`90% self-serve threshold (${fmt(campaign.threshold90)} ${meta.ticker})`}
         unit={meta.ticker}
@@ -328,7 +329,7 @@ function PresaleDetail({
 
         <div className="buy__note">
           {!buyable
-            ? `Pre-90%: your NIGHT→${meta.ticker} offer is built + proved in your browser and committed to the operator — it settles automatically once the sale reaches 90% (the operator holds the intermediary secret; you never do).`
+            ? `Your funds aren't transferred until the sale reaches 90% of commitments. Your NIGHT→${meta.ticker} offer is built + proved in your browser and committed to the operator, then settles automatically at 90% (the operator holds the intermediary secret; you never do).`
             : `Your NIGHT→${meta.ticker} ZSwap is built, proved and submitted in your browser — it executes immediately.`}
         </div>
       </div>

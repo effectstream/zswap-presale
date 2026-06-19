@@ -35,6 +35,8 @@ export interface UseBuyer {
   committedTokens: number;
   /** NIGHT committed in pending offers. */
   committedNight: number;
+  /** TOTAL TOKENX committed across ALL buyers — drives the global progress bar. */
+  globalCommittedTokens: number;
   /** Buy `qty` tickets — creates+funds a wallet, builds the offer, settles if past 90%. */
   prepurchase: (qty: number) => Promise<void>;
   /** Return one of my holdings for a NIGHT refund (while open). */
@@ -59,6 +61,12 @@ export function useBuyer(state: HarnessState | null, refresh: () => void, target
   // TOKENX held in the persistent wallet for the targeted contract (read from the
   // wallet itself, not operator state). Set after a buy + on contract change.
   const [heldTokens, setHeldTokens] = useState(0);
+  // Committed (pending) offers awaiting the 90% batch: mine (the holds line) + the global
+  // total (the bar). These are NOT yet in on-chain tokensSold, so without this a commit
+  // would leave the bar at 0 — see the pending-offers poll below.
+  const [committedTokens, setCommittedTokens] = useState(0);
+  const [committedNight, setCommittedNight] = useState(0);
+  const [globalCommittedTokens, setGlobalCommittedTokens] = useState(0);
 
   useEffect(() => {
     try {
@@ -88,11 +96,42 @@ export function useBuyer(state: HarnessState | null, refresh: () => void, target
     };
   }, [targetContract, done]);
 
-  // No pre-90% "commit" flow in chain-only — holdings settle immediately on buy.
+  // Pre-90% commits POST a proved offer to the node's durable table (it settles at the 90%
+  // batch — NOT yet in on-chain tokensSold). Poll it so the UI reflects commitments: the
+  // global total drives the progress bar; mine (matched by buyer address) drives the holds line.
+  useEffect(() => {
+    if (!targetContract) {
+      setCommittedTokens(0);
+      setCommittedNight(0);
+      setGlobalCommittedTokens(0);
+      return;
+    }
+    let cancelled = false;
+    const tick = async () => {
+      try {
+        const { listPendingOffers } = await import("../client/syncApi");
+        const { walletAddress } = await import("../client/walletStore");
+        const offers = await listPendingOffers(targetContract);
+        if (cancelled) return;
+        const mine = walletAddress();
+        const myOffers = mine ? offers.filter((o) => o.buyerAddress === mine) : [];
+        setGlobalCommittedTokens(offers.reduce((a, o) => a + o.tokens, 0));
+        setCommittedTokens(myOffers.reduce((a, o) => a + o.tokens, 0));
+        setCommittedNight(myOffers.reduce((a, o) => a + o.night, 0));
+      } catch {
+        /* keep last known on a transient read error */
+      }
+    };
+    void tick();
+    const handle = setInterval(() => void tick(), 5000);
+    return () => {
+      cancelled = true;
+      clearInterval(handle);
+    };
+  }, [targetContract, done]);
+
   const myWallets: Wallet[] = [];
   const myPending: Offer[] = [];
-  const committedTokens = 0;
-  const committedNight = 0;
 
   const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -106,17 +145,28 @@ export function useBuyer(state: HarnessState | null, refresh: () => void, target
       setDone(null);
       try {
         const buyable = campaign.threshold90 === 0 || campaign.tokensSold >= campaign.threshold90;
-        if (buyable) {
-          // Gate-free / post-90%: the connected wallet builds + proves + submits its OWN
-          // exchange directly — it executes immediately.
+        const { walletKind } = await import("../client/walletStore");
+        const kind = walletKind();
+        if (kind === "injected") {
+          // Wallet-first (Lace): the buyer ALWAYS POSTs a makeIntent offer; the operator
+          // settles it — batched while gated (pre-90%), immediately once ungated. The buyer
+          // never builds a contract call or holds the intermediary secret.
+          if (!client.postOffer) throw new Error("buying isn't supported in this mode");
+          await client.postOffer(qty, targetContract);
+          setDone(
+            buyable
+              ? `Buying ${qty.toLocaleString()} ${ticker} — the operator is settling your purchase…`
+              : `Committed ${qty.toLocaleString()} ${ticker} — settles when the sale reaches 90%`,
+          );
+        } else if (buyable) {
+          // Local seed wallet, gate-free / post-90%: it builds + proves + submits its OWN
+          // exchange directly — executes immediately.
           const r = (await client.buy(qty, targetContract)) as { txHash?: string; tokens?: string } | undefined;
-          // The buy returns the persistent wallet's TOKENX balance for this contract.
           if (r?.tokens !== undefined) setHeldTokens(Number(r.tokens));
           setDone(`Bought ${qty.toLocaleString()} ${ticker}${r?.txHash ? ` — tx ${r.txHash.slice(0, 10)}…` : ""}`);
         } else {
-          // Pre-90% gated: the buyer can't self-serve (the gate needs the intermediary
-          // secret), so build + prove their OWN offer and POST it. The operator merges it
-          // into the gated exchange and settles it once the sale reaches 90%.
+          // Local seed wallet, pre-90% gated: build + prove its OWN offer and POST it; the
+          // operator merges it into the gated exchange at the 90% batch.
           if (!client.postOffer) throw new Error("committing offers isn't supported in this mode");
           await client.postOffer(qty, targetContract);
           setDone(`Committed ${qty.toLocaleString()} ${ticker} — settles when the sale reaches 90%`);
@@ -175,6 +225,7 @@ export function useBuyer(state: HarnessState | null, refresh: () => void, target
     heldTokens,
     committedTokens,
     committedNight,
+    globalCommittedTokens,
     prepurchase,
     cancelHolding,
     cancelAll,

@@ -68,9 +68,13 @@ export interface PresaleClient {
       `contractAddress` (defaults to the boot contract when omitted). Gate-free /
       post-90% only; pre-90% gated sales settle via the operator batch. */
   buy(qty: number, contractAddress?: string): Promise<unknown>;
-  /** Buyer commit (pre-90% gated): build + prove the buyer's OWN unbalanced offer
-      client-side and POST it to the operator (POST /api/offers). The operator merges it
-      into the gated `exchange` at the 90% batch — the buyer never holds the secret.
+  /** Buyer commit/buy: build the buyer's OWN unbalanced NIGHT→TOKENX offer with the
+      connected wallet (Lace makeIntent) and POST it to the sync node (POST /sync/api/offers).
+      The operator settles it — batched while gated (pre-90%), immediately once ungated.
       Chain mode only. */
   postOffer?(qty: number, contractAddress?: string): Promise<unknown>;
+  /** Buyer refund: build a CANCEL offer (TOKENX → NIGHT) with the connected wallet and POST
+      it; the operator settles it immediately via the contract's `cancel` circuit. Injected
+      (Lace) wallet only. Chain mode only. */
+  postCancel?(qty: number, contractAddress?: string): Promise<unknown>;
 }

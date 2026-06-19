@@ -116,45 +116,25 @@ export async function wellFormedSpike(): Promise<void> {
     return s;
   };
 
-  // Records which form wellFormed accepts, so Phase A knows whether to bind first.
-  let acceptedForm: "pre-binding" | "after-bind" | "none" = "none";
-
-  await assert("wellFormed: ACCEPTS our real proven offer (pre-binding, or after .bind())", async () => {
+  await assert("wellFormed: ACCEPTS our real proven offer (bound / 'binding')", async () => {
     const blank = LedgerState.blank(NETWORK);
-    const tx = Transaction.deserialize("signature", "proof", "pre-binding", serialized);
-    try {
-      tx.wellFormed(blank, strictness(), new Date());
-      acceptedForm = "pre-binding";
-      return true;
-    } catch (e) {
-      console.log(`  pre-binding wellFormed threw: ${(e as Error).message} — trying .bind()…`);
-      try {
-        tx.bind().wellFormed(LedgerState.blank(NETWORK), strictness(), new Date());
-        acceptedForm = "after-bind";
-        return true;
-      } catch (e2) {
-        console.log(`  after-bind wellFormed ALSO threw: ${(e2 as Error).message}`);
-        return false;
-      }
-    }
+    // Offers are now serialized BOUND ("binding") — matching Lace makeIntent — so deserialize
+    // them the same way the operator + node do (deserializeProvenBuyerOffer).
+    const tx = Transaction.deserialize("signature", "proof", "binding", serialized);
+    tx.wellFormed(blank, strictness(), new Date());
+    return true;
   });
-  console.log(`  → wellFormed accepts the offer in form: ${acceptedForm}`);
 
   await assert("wellFormed: REJECTS a tampered offer (corruption is caught)", async () => {
     const bad = Uint8Array.from(serialized);
     for (let i = 64; i < 96 && i < bad.length; i++) bad[i] ^= 0xff; // corrupt the proof region
     try {
-      const tx = Transaction.deserialize("signature", "proof", "pre-binding", bad);
+      const tx = Transaction.deserialize("signature", "proof", "binding", bad);
       try {
         tx.wellFormed(LedgerState.blank(NETWORK), strictness(), new Date());
-      } catch {
-        return true; // wellFormed rejected the corruption
-      }
-      try {
-        tx.bind().wellFormed(LedgerState.blank(NETWORK), strictness(), new Date());
         return false; // accepted a tampered offer — bad
       } catch {
-        return true;
+        return true; // wellFormed rejected the corruption
       }
     } catch {
       return true; // deserialize rejected the corrupted blob — also a valid rejection

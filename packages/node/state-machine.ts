@@ -7,6 +7,10 @@ import type { StartConfigGameStateTransitions } from "@effectstream/runtime";
 import { Buffer } from "node:buffer";
 
 import { upsertCampaign, insertExchangeSnapshot, insertSpentNullifier } from "@midnight-preorder/database";
+// deleteOfferByNullifier via NAMESPACE — pgTyped generates it (build:pgtypes) only after
+// migration 003 ships; a missing named import would crash the node before it can apply the
+// migration regen needs. Undefined until regen, so boot + migration succeed; restart finalizes.
+import * as db from "@midnight-preorder/database";
 
 import { grammar } from "./grammar.ts";
 import { decodeCampaignState } from "./campaign-logic.ts";
@@ -108,6 +112,14 @@ stm.addStateTransition("midnight-nullifier", function* (data) {
     return;
   }
   yield* World.resolve(insertSpentNullifier, { nullifier, height: data.blockHeight });
+  // Reap [b]: a durable POSTed offer backed by this now-spent coin can never settle —
+  // hard-delete it (offer_nullifiers cascades). canonHex above is IDENTICAL to the engine's
+  // collectNullifiers normalization, so the stored offer nullifier compares equal here.
+  const reaped = yield* World.resolve(db.deleteOfferByNullifier, { nullifier });
+  if (reaped.length > 0) {
+    console.log(`[PRESALE] reaped offer ${reaped[0].id} — input nullifier ${nullifier.slice(0, 16)}… spent at block ${data.blockHeight}`);
+    emitAppEvent({ type: "offer_reaped", offerId: reaped[0].id, nullifier });
+  }
 });
 
 export const gameStateTransitions: StartConfigGameStateTransitions = function* (

@@ -34,6 +34,7 @@ import {
   stopWallet,
   NIGHT_COLOR,
 } from "./midnight.ts";
+import { fundShieldedNight } from "./fund-shielded.ts";
 import { buildState } from "./state.ts";
 import {
   getMaster,
@@ -44,8 +45,7 @@ import {
   initFunderPool,
 } from "./wallet-manager.ts";
 import { buildOffers } from "./offer-builder.ts";
-import { exchangeAll, autoBatchIfReady } from "./exchange.ts";
-import { validatePostedOffer, registerOfferNullifiers, checkOfferLiveness } from "./real-buyer.ts";
+import { exchangeAll, autoBatchIfReady, startSettlement } from "./exchange.ts";
 import { cancelAll } from "./cancel.ts";
 import { withdraw } from "./withdraw.ts";
 import { redeploy } from "./deploy.ts";
@@ -77,6 +77,9 @@ const app = Fastify({
   // Long ops (fund/settle/redeem) hold the request open while proving + syncing.
   requestTimeout: 0,
   bodyLimit: 5 * 1024 * 1024,
+  // bech32m shielded addresses (~140 chars) are passed as a path param in
+  // /api/fund-undeployed/:address; the default maxParamLength (100) would 404 them.
+  maxParamLength: 1024,
 });
 
 // ── CORS (manual; no plugin dependency) ──
@@ -214,37 +217,11 @@ app.post("/api/wallets/batch", async (req, reply) => {
 });
 
 // ────────────────────────────────────────────────────────────────────────────
-// POST /api/fund-address {shieldedAddress, night} — fund an ARBITRARY shielded
-// address from the master with one exact coin. Lets a real browser wallet (created
-// via @effectstream/wallets) acquire the exact NIGHT coin a client-side exchange
-// needs. (Operator/test convenience — on mainnet buyers already hold NIGHT.)
-// ────────────────────────────────────────────────────────────────────────────
-app.post("/api/fund-address", async (req, reply) => {
-  const body = (req.body as any) ?? {};
-  const shieldedAddress = String(body.shieldedAddress ?? "");
-  const night = BigInt(body.night ?? 0);
-  if (!shieldedAddress) return send(reply, 400, { error: "shieldedAddress required" });
-  if (night <= 0n) return send(reply, 400, { error: "night must be > 0" });
-  try {
-    await serialize(async () => {
-      const master = await getMaster();
-      await waitForShieldedAmount(master.handle.result.wallet, NIGHT_COLOR, night, 600_000, (bal) =>
-        emit("fund", `master NIGHT balance=${bal} (need >= ${night})`),
-      );
-      await fundShielded(master.handle.result, shieldedAddress, night, (m) => emit("fund", m));
-    });
-    send(reply, 200, { shieldedAddress, night });
-  } catch (e) {
-    handleError(reply, e, "fund-address");
-  }
-});
-
-// ────────────────────────────────────────────────────────────────────────────
 // POST /api/fund-seed {seed, night} — the undeployed dev faucet. The browser owns a
 // persistent seed; the operator derives its shielded address (from the seed) and
 // funds it with EXACTLY `night` NIGHT (one coin) so the buyer's in-browser exchange
 // has the exact coin to spend. Reuses the proven object-based funding path (a string
-// shielded address can't be funded — see /api/fund-address). On real networks buyers
+// shielded address can't be funded directly — the SDK funds an address OBJECT). On real networks buyers
 // fund their own wallet via the public faucet (the Faucet tab) instead.
 // ────────────────────────────────────────────────────────────────────────────
 app.post("/api/fund-seed", async (req, reply) => {
@@ -275,26 +252,33 @@ app.post("/api/fund-seed", async (req, reply) => {
 });
 
 // ────────────────────────────────────────────────────────────────────────────
-// POST /api/buyer-seed {night} — create + fund a buyer wallet, return its SEED so a
-// real browser wallet (@effectstream/wallets MidnightLocal) can adopt the same
-// funded identity. Sidesteps shielded-address serialization (the SDK funds to an
-// address OBJECT, not a string). Operator/test convenience — on mainnet buyers
-// already hold NIGHT and bring their own wallet.
+// POST /api/fund-undeployed/:address {night?} — fund a REAL injected wallet (Lace) on the
+// local undeployed chain. The genesis/master wallet is initialized with all the NIGHT;
+// send `night` (default 1000) to the given bech32m shielded address via a simple wallet
+// transfer. Lace owns its keys, so there's no seed to derive — we transfer to the address
+// directly. Undeployed-only (real networks have a public faucet). The receiver form the
+// SDK's shielded transferTransaction accepts is confirmed against a live Lace address.
 // ────────────────────────────────────────────────────────────────────────────
-app.post("/api/buyer-seed", async (req, reply) => {
-  const body = (req.body as any) ?? {};
-  const night = BigInt(body.night ?? 0);
+app.post("/api/fund-undeployed/:address", async (req, reply) => {
+  const address = decodeURIComponent(String((req.params as any)?.address ?? "")).trim();
+  const night = BigInt((req.body as any)?.night ?? 1000);
+  if (!address) return send(reply, 400, { error: "address required" });
   if (night <= 0n) return send(reply, 400, { error: "night must be > 0" });
+  // Validate the bech32m SHIELDED address decodes (fast) so a malformed address rejects now.
   try {
-    const result = await serialize(async () => {
-      const [rec] = await createBuyers(1, "browser-buyer");
-      await fundBuyer(rec, night);
-      return { seed: rec.seed, walletId: rec.id, shieldedAddress: rec.shieldedAddress, night };
-    });
-    send(reply, 200, result);
+    const { ShieldedAddress, MidnightBech32m } = await import("@midnight-ntwrk/wallet-sdk-address-format");
+    MidnightBech32m.parse(address).decode(ShieldedAddress, "undeployed");
   } catch (e) {
-    handleError(reply, e, "buyer-seed");
+    return send(reply, 400, { error: `invalid shielded address: ${e instanceof Error ? e.message : e}` });
   }
+  // Send native SHIELDED NIGHT (master → the recipient's shielded coin-key), hand-built at the
+  // zswap layer — what the contract needs, and it sidesteps the wallet-SDK address-version
+  // clash that broke the high-level shielded transfer. Slow (master sync + prove + submit), so
+  // fire-and-forget; the wallet observes the shielded NIGHT shortly after. Errors → the log.
+  void serialize(() => fundShieldedNight(address, night)).catch((e: unknown) =>
+    emit("fund", `fund-undeployed FAILED: ${e instanceof Error ? e.message : e}`),
+  );
+  return send(reply, 202, { address, night: night.toString(), status: "funding" });
 });
 
 // ────────────────────────────────────────────────────────────────────────────
@@ -318,51 +302,6 @@ app.post("/api/offers/build", async (req, reply) => {
 });
 
 // ────────────────────────────────────────────────────────────────────────────
-// POST /api/offers {tokens, provenTx (hex), buyerAddress?} — a REAL buyer POSTs the
-// PROVEN, serialized ("unbound") offer they built + proved client-side. The operator
-// validates (deserialize + price + segment-0 deltas; full proof verification deferred)
-// and ACCUMULATES it as a pending exchange offer carrying the proven bytes. Crossing
-// 90% auto-fires the batch (the operator merges the proven offers into the gated call).
-// ────────────────────────────────────────────────────────────────────────────
-app.post("/api/offers", async (req, reply) => {
-  const body = (req.body as any) ?? {};
-  const tokens = BigInt(body.tokens ?? 0);
-  const provenHex = String(body.provenTx ?? "").replace(/^0x/, "");
-  const buyerAddress = typeof body.buyerAddress === "string" ? body.buyerAddress : undefined;
-  if (tokens <= 0n) return send(reply, 400, { error: "tokens must be > 0" });
-  if (!/^[0-9a-fA-F]+$/.test(provenHex) || provenHex.length < 2) {
-    return send(reply, 400, { error: "provenTx (hex) required" });
-  }
-  try {
-    const providers = await getMasterProviders();
-    const campaign = await readOnChainCampaign(providers, store.contractAddress);
-    if (!campaign) throw new Error("could not read on-chain campaign");
-    if (campaign.status !== 0) throw new Error(`sale status is ${campaign.status} (not open)`);
-    const night = campaign.price * tokens; // operator-authoritative (not trusted from the body)
-    const provenTx = new Uint8Array(Buffer.from(provenHex, "hex"));
-    // Validate (deserialize + price + deltas + wellFormed crypto), dedup the offer's
-    // nullifiers (no double-POSTing the same coin), then chain liveness (the coin is
-    // unspent on chain + its merkle root is a known recent chain root). Together: an
-    // accumulated offer is provably settle-able, so the 90% trigger is trustworthy.
-    const { nullifiers, inputRoots } = validatePostedOffer(provenTx, tokens, night, store.contractAddress);
-    registerOfferNullifiers(nullifiers);
-    await checkOfferLiveness(nullifiers, inputRoots);
-
-    const id = store.nextOfferId();
-    store.offers.set(id, { id, walletId: `posted-${id}`, tokens, night, kind: "exchange", status: "pending", provenTx, buyerAddress });
-    emit("offer", `accepted POSTed buyer offer ${id} (${tokens} TOKENX, ${night} NIGHT)${buyerAddress ? ` from ${buyerAddress.slice(0, 16)}…` : ""}`, { offerId: id });
-    send(reply, 200, { offerId: id, tokens, night });
-
-    // Auto-batch (lifecycle D): the accumulation may now cross 90% → run the batch series.
-    serialize(() => autoBatchIfReady()).catch((e) =>
-      emit("error", `auto-batch failed: ${e instanceof Error ? e.message : e}`),
-    );
-  } catch (e) {
-    handleError(reply, e, "offers");
-  }
-});
-
-// ────────────────────────────────────────────────────────────────────────────
 // POST /api/exchange {walletIds?} — exchange all pending offers in batches <=16
 // ────────────────────────────────────────────────────────────────────────────
 app.post("/api/exchange", async (req, reply) => {
@@ -378,6 +317,23 @@ app.post("/api/exchange", async (req, reply) => {
     send(reply, 200, { batches });
   } catch (e) {
     handleError(reply, e, "exchange");
+  }
+});
+
+// ────────────────────────────────────────────────────────────────────────────
+// POST /api/start {contractAddress} — the operator's "start" command, launched by the sync
+// node when committed ZSwaps cross the [90%, 100%] band. Re-validates the band against the
+// DB/on-chain state, then runs the settlement series; rejects (400) on a band/state mismatch.
+// ────────────────────────────────────────────────────────────────────────────
+app.post("/api/start", async (req, reply) => {
+  const body = (req.body as any) ?? {};
+  const contractAddress = typeof body.contractAddress === "string" ? body.contractAddress : undefined;
+  try {
+    const result = await serialize(() => startSettlement(contractAddress));
+    if (!result.ok) return send(reply, 400, { error: `start rejected: ${result.reason}` });
+    send(reply, 200, { started: true, batches: result.batches });
+  } catch (e) {
+    handleError(reply, e, "start");
   }
 });
 
@@ -433,6 +389,10 @@ async function bootstrap(): Promise<void> {
 
   await app.listen({ port: PORT, host: "0.0.0.0" });
   console.log(`harness server listening on http://127.0.0.1:${PORT}`);
+
+  // The sync node owns POSTed-offer intake + the 90% trigger now: when committed ZSwaps cross
+  // the [90%, 100%] band it durably marks the batch started and calls POST /api/start above.
+  // (No SSE self-subscription here anymore.)
 
   // Warm the master wallet + campaign cache in the background so the first
   // /api/state is fast, then seed the funder pool so the funders exist before

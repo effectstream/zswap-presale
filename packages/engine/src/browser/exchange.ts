@@ -54,7 +54,7 @@ async function submitViaBalancer(provenTx: any): Promise<string> {
  * Pre-90% (gated) path: build + prove the buyer's OWN unbalanced NIGHT→TOKENX offer
  * client-side — NIGHT input (any coin >= cost) + self-addressed TOKENX output + NIGHT
  * change, NO contract call — and return the serialized PROVEN ("unbound") tx as hex,
- * ready to POST to the operator (POST /api/offers). The operator merges it into the
+ * ready to POST to the sync node (POST /sync/api/offers). The operator's batcher merges it into the
  * gated `exchange` it proves with the intermediary secret (it holds the secret; the
  * buyer never does), settling the buyer at the 90% batch. The proven offer round-trips
  * via Transaction.deserialize("signature","proof","pre-binding",…) on the operator.
@@ -97,13 +97,15 @@ export async function buildBuyerOffer(
   // operator merges it with the contract's `exchange`. Confirm the buyer's own deltas:
   // NIGHT surplus +totalNight (input net of change), TOKENX deficit -totalToken.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const unproven: any = Transaction.fromParts("undeployed", buyerLegs, undefined, undefined);
+  const unproven: any = Transaction.fromParts("undeployed", buyerLegs as never, undefined, undefined);
   const seg = checkImbalances(unproven, SEGMENT, NIGHT_COLOR, TOKENX_COLOR);
   if (seg.a !== totalNight) throw new Error(`buyer NIGHT delta ${seg.a} != +${totalNight}`);
   if (seg.b !== -totalToken) throw new Error(`buyer TOKENX delta ${seg.b} != -${totalToken}`);
 
+  // BOUND ("binding") wire form: the operator merges offers binding⊕binding into the
+  // likewise-bound exchange, so bind before serializing (matches Lace makeIntent's output).
   const proven = await providers.proofProvider.proveTx(unproven);
-  const hex = Array.from(proven.serialize() as Uint8Array, (x: number) => x.toString(16).padStart(2, "0")).join("");
+  const hex = Array.from(proven.bind().serialize() as Uint8Array, (x: number) => x.toString(16).padStart(2, "0")).join("");
   return {
     provenTxHex: hex,
     shieldedAddress: wallet.shieldedAddressBech32 ?? wallet.shieldedAddress,

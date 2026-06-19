@@ -40,29 +40,42 @@ export function Coin({ meta, size }: { meta: TokenMeta; size?: "lg" | "sm" }) {
 export function Progress({
   value,
   max,
+  committed = 0,
   marker,
   markerLabel,
   unit = "tokens",
 }: {
   value: number;
   max: number;
+  /** Committed-but-not-yet-settled amount (pending offers awaiting the 90% batch). Drawn as
+   *  a lighter segment stacked after the solid sold fill, so committing visibly moves the bar. */
+  committed?: number;
   marker?: number;
   markerLabel?: string;
   unit?: string;
 }) {
   const safeMax = max > 0 ? max : 0;
-  const pct = safeMax > 0 ? Math.min(100, Math.round((value / safeMax) * 100)) : 0;
+  const soldPct = safeMax > 0 ? Math.min(100, (value / safeMax) * 100) : 0;
+  const committedPct = safeMax > 0 ? Math.max(0, Math.min(100 - soldPct, (committed / safeMax) * 100)) : 0;
+  const totalPct = Math.round(soldPct + committedPct);
   const markerPct = marker !== undefined && safeMax > 0 ? Math.min(100, Math.max(0, (marker / safeMax) * 100)) : null;
-  const full = pct >= 100;
+  const full = soldPct >= 100;
   return (
     <div>
-      <div className="prog__track" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
-        <div className={`prog__fill${full ? " prog__fill--full" : ""}`} style={{ width: `${pct}%` }} />
+      <div className="prog__track" role="progressbar" aria-valuenow={totalPct} aria-valuemin={0} aria-valuemax={100}>
+        <div className={`prog__fill${full ? " prog__fill--full" : ""}`} style={{ width: `${soldPct}%` }} />
+        {committedPct > 0 ? (
+          <div className="prog__fill--committed" style={{ left: `${soldPct}%`, width: `${committedPct}%` }} title={`${fmt(committed)} ${unit} committed (settles at 90%)`} />
+        ) : null}
         {markerPct !== null ? <span className="prog__marker" style={{ left: `${markerPct}%` }} title={markerLabel} aria-hidden /> : null}
       </div>
       <div className="prog__legend">
-        <span className="zs-num">{fmt(value)} / {fmt(safeMax)} {unit}</span>
-        <span className="zs-num prog__pct" style={{ color: full ? "var(--pos)" : "var(--accent)" }}>{pct}%</span>
+        <span className="zs-num">
+          {committed > 0
+            ? `${fmt(value)} sold · ${fmt(committed)} committed / ${fmt(safeMax)} ${unit}`
+            : `${fmt(value)} / ${fmt(safeMax)} ${unit}`}
+        </span>
+        <span className="zs-num prog__pct" style={{ color: full ? "var(--pos)" : "var(--accent)" }}>{totalPct}%</span>
       </div>
     </div>
   );
