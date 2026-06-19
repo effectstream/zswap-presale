@@ -145,17 +145,28 @@ export function useBuyer(state: HarnessState | null, refresh: () => void, target
       setDone(null);
       try {
         const buyable = campaign.threshold90 === 0 || campaign.tokensSold >= campaign.threshold90;
-        if (buyable) {
-          // Gate-free / post-90%: the connected wallet builds + proves + submits its OWN
-          // exchange directly — it executes immediately.
+        const { walletKind } = await import("../client/walletStore");
+        const kind = walletKind();
+        if (kind === "injected") {
+          // Wallet-first (Lace): the buyer ALWAYS POSTs a makeIntent offer; the operator
+          // settles it — batched while gated (pre-90%), immediately once ungated. The buyer
+          // never builds a contract call or holds the intermediary secret.
+          if (!client.postOffer) throw new Error("buying isn't supported in this mode");
+          await client.postOffer(qty, targetContract);
+          setDone(
+            buyable
+              ? `Buying ${qty.toLocaleString()} ${ticker} — the operator is settling your purchase…`
+              : `Committed ${qty.toLocaleString()} ${ticker} — settles when the sale reaches 90%`,
+          );
+        } else if (buyable) {
+          // Local seed wallet, gate-free / post-90%: it builds + proves + submits its OWN
+          // exchange directly — executes immediately.
           const r = (await client.buy(qty, targetContract)) as { txHash?: string; tokens?: string } | undefined;
-          // The buy returns the persistent wallet's TOKENX balance for this contract.
           if (r?.tokens !== undefined) setHeldTokens(Number(r.tokens));
           setDone(`Bought ${qty.toLocaleString()} ${ticker}${r?.txHash ? ` — tx ${r.txHash.slice(0, 10)}…` : ""}`);
         } else {
-          // Pre-90% gated: the buyer can't self-serve (the gate needs the intermediary
-          // secret), so build + prove their OWN offer and POST it. The operator merges it
-          // into the gated exchange and settles it once the sale reaches 90%.
+          // Local seed wallet, pre-90% gated: build + prove its OWN offer and POST it; the
+          // operator merges it into the gated exchange at the 90% batch.
           if (!client.postOffer) throw new Error("committing offers isn't supported in this mode");
           await client.postOffer(qty, targetContract);
           setDone(`Committed ${qty.toLocaleString()} ${ticker} — settles when the sale reaches 90%`);

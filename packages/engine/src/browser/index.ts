@@ -19,3 +19,14 @@ export {
 } from "./providers.ts";
 export { buildProveSubmitExchange, buildBuyerOffer } from "./exchange.ts";
 export { readHoldings, readHoldingsAcross } from "./holdings.ts";
+export {
+  listInjectedWallets,
+  hasInjectedWallet,
+  connectInjectedWallet,
+  buildBuyOfferViaConnector,
+  buildCancelOfferViaConnector,
+  readInjectedHoldings,
+  type InjectedWallet,
+  type InjectedWalletOption,
+  type ConnectorAPI,
+} from "./injected.ts";

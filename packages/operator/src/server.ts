@@ -34,6 +34,7 @@ import {
   stopWallet,
   NIGHT_COLOR,
 } from "./midnight.ts";
+import { fundShieldedNight } from "./fund-shielded.ts";
 import { buildState } from "./state.ts";
 import {
   getMaster,
@@ -76,6 +77,9 @@ const app = Fastify({
   // Long ops (fund/settle/redeem) hold the request open while proving + syncing.
   requestTimeout: 0,
   bodyLimit: 5 * 1024 * 1024,
+  // bech32m shielded addresses (~140 chars) are passed as a path param in
+  // /api/fund-undeployed/:address; the default maxParamLength (100) would 404 them.
+  maxParamLength: 1024,
 });
 
 // ── CORS (manual; no plugin dependency) ──
@@ -245,6 +249,36 @@ app.post("/api/fund-seed", async (req, reply) => {
   } catch (e) {
     handleError(reply, e, "fund-seed");
   }
+});
+
+// ────────────────────────────────────────────────────────────────────────────
+// POST /api/fund-undeployed/:address {night?} — fund a REAL injected wallet (Lace) on the
+// local undeployed chain. The genesis/master wallet is initialized with all the NIGHT;
+// send `night` (default 1000) to the given bech32m shielded address via a simple wallet
+// transfer. Lace owns its keys, so there's no seed to derive — we transfer to the address
+// directly. Undeployed-only (real networks have a public faucet). The receiver form the
+// SDK's shielded transferTransaction accepts is confirmed against a live Lace address.
+// ────────────────────────────────────────────────────────────────────────────
+app.post("/api/fund-undeployed/:address", async (req, reply) => {
+  const address = decodeURIComponent(String((req.params as any)?.address ?? "")).trim();
+  const night = BigInt((req.body as any)?.night ?? 1000);
+  if (!address) return send(reply, 400, { error: "address required" });
+  if (night <= 0n) return send(reply, 400, { error: "night must be > 0" });
+  // Validate the bech32m SHIELDED address decodes (fast) so a malformed address rejects now.
+  try {
+    const { ShieldedAddress, MidnightBech32m } = await import("@midnight-ntwrk/wallet-sdk-address-format");
+    MidnightBech32m.parse(address).decode(ShieldedAddress, "undeployed");
+  } catch (e) {
+    return send(reply, 400, { error: `invalid shielded address: ${e instanceof Error ? e.message : e}` });
+  }
+  // Send native SHIELDED NIGHT (master → the recipient's shielded coin-key), hand-built at the
+  // zswap layer — what the contract needs, and it sidesteps the wallet-SDK address-version
+  // clash that broke the high-level shielded transfer. Slow (master sync + prove + submit), so
+  // fire-and-forget; the wallet observes the shielded NIGHT shortly after. Errors → the log.
+  void serialize(() => fundShieldedNight(address, night)).catch((e: unknown) =>
+    emit("fund", `fund-undeployed FAILED: ${e instanceof Error ? e.message : e}`),
+  );
+  return send(reply, 202, { address, night: night.toString(), status: "funding" });
 });
 
 // ────────────────────────────────────────────────────────────────────────────

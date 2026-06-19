@@ -97,13 +97,15 @@ export async function buildBuyerOffer(
   // operator merges it with the contract's `exchange`. Confirm the buyer's own deltas:
   // NIGHT surplus +totalNight (input net of change), TOKENX deficit -totalToken.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const unproven: any = Transaction.fromParts("undeployed", buyerLegs, undefined, undefined);
+  const unproven: any = Transaction.fromParts("undeployed", buyerLegs as never, undefined, undefined);
   const seg = checkImbalances(unproven, SEGMENT, NIGHT_COLOR, TOKENX_COLOR);
   if (seg.a !== totalNight) throw new Error(`buyer NIGHT delta ${seg.a} != +${totalNight}`);
   if (seg.b !== -totalToken) throw new Error(`buyer TOKENX delta ${seg.b} != -${totalToken}`);
 
+  // BOUND ("binding") wire form: the operator merges offers binding⊕binding into the
+  // likewise-bound exchange, so bind before serializing (matches Lace makeIntent's output).
   const proven = await providers.proofProvider.proveTx(unproven);
-  const hex = Array.from(proven.serialize() as Uint8Array, (x: number) => x.toString(16).padStart(2, "0")).join("");
+  const hex = Array.from(proven.bind().serialize() as Uint8Array, (x: number) => x.toString(16).padStart(2, "0")).join("");
   return {
     provenTxHex: hex,
     shieldedAddress: wallet.shieldedAddressBech32 ?? wallet.shieldedAddress,

@@ -313,12 +313,17 @@ async function exchangeOneBatch(
       : buyerLegs;
   }
 
-  // ── Prove the exchange call (+ any SIM legs), then MERGE the POSTed proven offers ──
+  // ── Prove the exchange call (+ any SIM legs), BIND it, then MERGE the POSTed bound offers ──
+  // Buyer offers are BOUND ("binding") — Lace makeIntent + our builders bind before
+  // serializing — and merge requires both sides at the same binding stage. So bind the
+  // proven exchange (with any SIM legs folded in), then merge binding⊕binding (merge sums
+  // the binding randomness, staying validly bound).
   emit("exchange", "proving combined exchange tx…");
-  let merged: any = await providers.proofProvider.proveTx(exchangeUnproven);
+  const provenExchange: any = await providers.proofProvider.proveTx(exchangeUnproven);
+  let merged: any = provenExchange.bind();
   for (const raw of postedProvenTxs) merged = merged.merge(deserializeProvenBuyerOffer(raw));
   if (postedProvenTxs.length) {
-    emit("exchange", `merged ${postedProvenTxs.length} POSTed proven buyer offer(s) into the exchange`);
+    emit("exchange", `merged ${postedProvenTxs.length} POSTed bound buyer offer(s) into the exchange`);
   }
 
   // ── Pre-flight: NIGHT and TOKENX must BOTH net to 0 in segment 0 (H1) ──
@@ -328,9 +333,9 @@ async function exchangeOneBatch(
   if (seg.a !== 0n) throw new Error(`NIGHT does not net to 0 in segment 0 (got ${seg.a})`);
   if (seg.b !== 0n) throw new Error(`TOKENX does not net to 0 in segment 0 (got ${seg.b})`);
 
-  // ── Forward to the balancing batcher (it pays DUST + submits) ──
-  emit("exchange", "combined tx proven; forwarding to the balancing batcher (DUST + submit)…");
-  const blockHash = await submitViaBalancer(merged);
+  // ── Forward to the balancing batcher (it pays DUST + submits the now-bound tx) ──
+  emit("exchange", "combined tx proven + bound; forwarding to the balancing batcher (DUST + submit)…");
+  const blockHash = await submitViaBalancer(merged, { txStage: "finalized" });
   emit("exchange", `EXCHANGE SUBMITTED via balancer: ${blockHash}`, { blockHash });
   return blockHash;
 }

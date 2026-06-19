@@ -18,11 +18,14 @@ import { checkImbalances } from "./coins.ts";
 import { verifyOfferWellFormed, collectNullifiers } from "./validator.ts";
 import { extractOfferInputRoots } from "./extract-root.ts";
 
-/** Deserialize a proven, "unbound" buyer offer from POSTed bytes (the markers the
- *  balancing adapter uses for an unbound, proven tx). */
+/** Deserialize a proven, BOUND ("binding") buyer offer from POSTed bytes. Lace's
+ *  `makeIntent({payFees:false})` emits a finalized/bound tx, and our own offer builders
+ *  `.bind()` before serializing, so the wire form is "binding" — the operator merges it
+ *  binding⊕binding into the likewise-bound exchange call (merge requires both sides at
+ *  the same binding stage; it sums binding randomness and stays validly bound). */
 export function deserializeProvenBuyerOffer(raw: Uint8Array): any {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  return (Transaction as any).deserialize("signature", "proof", "pre-binding", raw);
+  return (Transaction as any).deserialize("signature", "proof", "binding", raw);
 }
 
 /**
@@ -34,13 +37,20 @@ export function validateProvenOffer(
   tokens: bigint,
   night: bigint,
   contractAddress: string,
+  kind: "buy" | "cancel" = "buy",
 ): { nullifiers: string[]; inputRoots: string[] } {
   if (tokens <= 0n) throw new Error("tokens must be > 0");
   const tx = deserializeProvenBuyerOffer(provenTx); // throws on a malformed / wrong-stage blob
   const TOKENX_COLOR = tokenXColor(contractAddress);
   const seg = checkImbalances(tx, SEGMENT, NIGHT_COLOR, TOKENX_COLOR);
-  if (seg.a !== night) throw new Error(`offer NIGHT delta ${seg.a} != expected +${night} (price·tokens)`);
-  if (seg.b !== -tokens) throw new Error(`offer TOKENX delta ${seg.b} != expected -${tokens}`);
+  // buy: the buyer provides NIGHT (+night) and takes TOKENX (-tokens) — the gated/ungated
+  // `exchange` mints the TOKENX + banks the NIGHT. cancel/refund is the exact mirror: the
+  // holder provides TOKENX (+tokens) and takes NIGHT back (-night) — the `cancel` circuit
+  // receives the TOKENX + refunds the NIGHT. Either way the merge nets to 0 in segment 0.
+  const wantNight = kind === "cancel" ? -night : night;
+  const wantToken = kind === "cancel" ? tokens : -tokens;
+  if (seg.a !== wantNight) throw new Error(`${kind} offer NIGHT delta ${seg.a} != expected ${wantNight}`);
+  if (seg.b !== wantToken) throw new Error(`${kind} offer TOKENX delta ${seg.b} != expected ${wantToken}`);
   // Crypto: verify the ZK proofs (rejects forged offers that would inflate the 90% count).
   verifyOfferWellFormed(tx, new Date());
   return { nullifiers: collectNullifiers(tx), inputRoots: extractOfferInputRoots(tx) };

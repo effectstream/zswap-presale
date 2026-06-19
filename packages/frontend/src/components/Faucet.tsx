@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useWallet } from "../client/WalletContext";
-import { faucetFund, holdingsFor } from "../client/walletStore";
+import { faucetFund } from "../client/walletStore";
 import { Icon } from "./icons";
 import { Mono, fmt, shortHash } from "./primitives";
 
@@ -10,7 +10,12 @@ const PUBLIC_FAUCETS: Record<string, { label: string; url: string }> = {
   preview: { label: "Preview", url: "https://faucet.preview.midnight.network/" },
 };
 
-const FAUCET_NIGHT = 1000n;
+// tNIGHT (undeployed NIGHT) has 6 decimals: 1 tNIGHT = 1_000_000 base units. The wire amount
+// is base units; the UI shows the human tNIGHT figure. (1000 base units displayed as 0.001
+// tNIGHT in the wallet — the units bug we're fixing here.)
+const NIGHT_UNIT = 1_000_000n;
+const FAUCET_TNIGHT = 1000n;
+const FAUCET_NIGHT = FAUCET_TNIGHT * NIGHT_UNIT;
 
 /**
  * Faucet section — where buyers get NIGHT, shown per network:
@@ -31,13 +36,9 @@ export function Faucet() {
     setMsg(null);
     try {
       await faucetFund(FAUCET_NIGHT);
-      setMsg(`Sent ${fmt(Number(FAUCET_NIGHT))} NIGHT — syncing to your wallet…`);
-      // best-effort balance read once it lands
-      setTimeout(() => {
-        holdingsFor("")
-          .then((h) => setMsg(`Funded — wallet balance ~${fmt(Number(h.night))} NIGHT`))
-          .catch(() => {});
-      }, 6000);
+      setMsg(
+        `Sent ${fmt(Number(FAUCET_TNIGHT))} NIGHT (shielded) — arrives in ~1–2 min, spendable directly. Refresh your wallet/holdings.`,
+      );
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
     } finally {
@@ -77,12 +78,12 @@ export function Faucet() {
           <div className="zs-field-label" style={{ marginBottom: 8 }}>Dev faucet</div>
           <div className="form__actions">
             <button type="button" className="zs-btn zs-btn--primary zs-btn--sm" onClick={() => void fund()} disabled={busy || !connected}>
-              {busy ? "Funding…" : `Fund my wallet · ${fmt(Number(FAUCET_NIGHT))} NIGHT`}
+              {busy ? "Funding…" : `Fund my wallet · ${fmt(Number(FAUCET_TNIGHT))} NIGHT`}
             </button>
           </div>
           <p className="note" style={{ marginTop: 10 }}>
-            On the local <b>undeployed</b> network the operator funds your wallet directly. Top up here,
-            then buy from the Explore tab — purchases spend your wallet's NIGHT (with change).
+            On the local <b>undeployed</b> network the operator sends you <b>shielded</b> NIGHT directly
+            (there's no public faucet) — spendable by purchases, no extra step. Then buy from the Explore tab.
           </p>
         </>
       ) : net && PUBLIC_FAUCETS[net] ? (
