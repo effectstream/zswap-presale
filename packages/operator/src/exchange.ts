@@ -387,49 +387,46 @@ export async function autoBatchIfReady(): Promise<BatchResult[] | null> {
 }
 
 /**
- * Subscribe to the sync node's SSE stream and invoke `onOfferAccepted` whenever a POSTed
- * buyer offer is accepted into the durable table. Intake moved to the node, so the operator
- * no longer sees the POST that used to fire the 90% auto-batch — this restores that trigger
- * (the node-reacts-then-operator-batches DA flow). Reconnects forever; best-effort (the
- * manual /api/exchange remains an override). The caller wraps the callback in `serialize`.
+ * Start the 90% settlement for a contract — the operator's "start" command, called by the
+ * sync node when committed ZSwaps cross the [90%, 100%] band (after the node durably marks
+ * the batch started in `batch_state`). Re-validates against on-chain state + the durable
+ * offer table as a guard: sale open, gated (threshold90 > 0), and
+ * `threshold90 <= sold+committed <= target`. Runs the settlement series (exchangeAll) on
+ * success; returns `{ok:false, reason}` on a band/state mismatch so the caller can reject.
+ * The node owns the fire-once guard (DB `batch_state`); the manual /api/exchange remains an
+ * override; the SIM/test path still uses `autoBatchIfReady` above.
  */
-export function startNodeOfferSubscription(onOfferAccepted: () => void): void {
-  void (async () => {
-    for (;;) {
-      try {
-        const res = await fetch(`${NODE_BASE}/api/events`, { headers: { accept: "text/event-stream" } });
-        if (!res.ok || !res.body) {
-          await sleep(2_000);
-          continue;
-        }
-        emit("exchange", "subscribed to node offer events (auto-batch fires on offer_accepted)");
-        const reader = (res.body as any).getReader();
-        const decoder = new TextDecoder();
-        let buf = "";
-        for (;;) {
-          const { value, done } = await reader.read();
-          if (done) break;
-          buf += decoder.decode(value, { stream: true });
-          const frames = buf.split("\n\n");
-          buf = frames.pop() ?? "";
-          for (const frame of frames) {
-            const dataLine = frame.split("\n").find((l) => l.startsWith("data:"));
-            if (!dataLine) continue;
-            let evt: any;
-            try {
-              evt = JSON.parse(dataLine.slice(5).trim());
-            } catch {
-              continue;
-            }
-            if (evt?.type === "offer_accepted") onOfferAccepted();
-          }
-        }
-      } catch {
-        /* node down / stream dropped — reconnect below */
-      }
-      await sleep(2_000);
-    }
-  })();
+export async function startSettlement(
+  contractAddress?: string,
+): Promise<{ ok: true; batches: BatchResult[] } | { ok: false; reason: string }> {
+  if (contractAddress && contractAddress !== store.contractAddress) {
+    return { ok: false, reason: `operator tracks ${store.contractAddress || "(none)"}, not ${contractAddress}` };
+  }
+  const providers = await getMasterProviders();
+  const campaign = await readOnChainCampaign(providers, store.contractAddress);
+  if (!campaign) return { ok: false, reason: "could not read on-chain campaign" };
+  if (campaign.status !== 0) return { ok: false, reason: `sale not open (status ${campaign.status})` };
+  if (campaign.threshold90 <= 0n) return { ok: false, reason: "gate-free sale — no 90% batch" };
+
+  const simPending = store.pendingOffers("exchange");
+  const postedPending = await fetchPostedPending(store.contractAddress);
+  const committed =
+    simPending.reduce((a, o) => a + o.tokens, 0n) + postedPending.reduce((a, o) => a + o.tokens, 0n);
+  const total = campaign.tokensSold + committed; // sold + committed, toward target
+  if (total < campaign.threshold90) {
+    return { ok: false, reason: `below 90%: sold+committed ${total} < threshold90 ${campaign.threshold90}` };
+  }
+  if (total > campaign.targetTokens) {
+    return { ok: false, reason: `over 100%: sold+committed ${total} > target ${campaign.targetTokens}` };
+  }
+
+  emit(
+    "exchange",
+    `start settlement: ${simPending.length + postedPending.length} committed offer(s) = ${committed} TOKENX + ${campaign.tokensSold} sold ` +
+      `(threshold90 ${campaign.threshold90}, target ${campaign.targetTokens}) — executing the batch series`,
+  );
+  const batches = await exchangeAll();
+  return { ok: true, batches };
 }
 
 /** imbalances for two colors in a segment (mirrors gate.ts checkSeg). */

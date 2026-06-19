@@ -44,7 +44,7 @@ import {
   initFunderPool,
 } from "./wallet-manager.ts";
 import { buildOffers } from "./offer-builder.ts";
-import { exchangeAll, autoBatchIfReady, startNodeOfferSubscription } from "./exchange.ts";
+import { exchangeAll, autoBatchIfReady, startSettlement } from "./exchange.ts";
 import { cancelAll } from "./cancel.ts";
 import { withdraw } from "./withdraw.ts";
 import { redeploy } from "./deploy.ts";
@@ -287,6 +287,23 @@ app.post("/api/exchange", async (req, reply) => {
 });
 
 // ────────────────────────────────────────────────────────────────────────────
+// POST /api/start {contractAddress} — the operator's "start" command, launched by the sync
+// node when committed ZSwaps cross the [90%, 100%] band. Re-validates the band against the
+// DB/on-chain state, then runs the settlement series; rejects (400) on a band/state mismatch.
+// ────────────────────────────────────────────────────────────────────────────
+app.post("/api/start", async (req, reply) => {
+  const body = (req.body as any) ?? {};
+  const contractAddress = typeof body.contractAddress === "string" ? body.contractAddress : undefined;
+  try {
+    const result = await serialize(() => startSettlement(contractAddress));
+    if (!result.ok) return send(reply, 400, { error: `start rejected: ${result.reason}` });
+    send(reply, 200, { started: true, batches: result.batches });
+  } catch (e) {
+    handleError(reply, e, "start");
+  }
+});
+
+// ────────────────────────────────────────────────────────────────────────────
 // POST /api/cancel {walletIds?} — cancel holders' TOKENX → NIGHT refund (sale open)
 // ────────────────────────────────────────────────────────────────────────────
 app.post("/api/cancel", async (req, reply) => {
@@ -339,14 +356,9 @@ async function bootstrap(): Promise<void> {
   await app.listen({ port: PORT, host: "0.0.0.0" });
   console.log(`harness server listening on http://127.0.0.1:${PORT}`);
 
-  // The sync node now owns POSTed-offer intake (DA ingestion); subscribe to its event stream
-  // so a newly-accepted offer still fires the 90% auto-batch here. Serialized so it can't
-  // race the master wallet's coins (the same guard the manual POST handlers use).
-  startNodeOfferSubscription(() => {
-    serialize(() => autoBatchIfReady()).catch((e) =>
-      emit("error", `auto-batch (on node offer_accepted) failed: ${e instanceof Error ? e.message : e}`),
-    );
-  });
+  // The sync node owns POSTed-offer intake + the 90% trigger now: when committed ZSwaps cross
+  // the [90%, 100%] band it durably marks the batch started and calls POST /api/start above.
+  // (No SSE self-subscription here anymore.)
 
   // Warm the master wallet + campaign cache in the background so the first
   // /api/state is fast, then seed the funder pool so the funders exist before

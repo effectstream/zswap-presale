@@ -27,6 +27,9 @@ import { startKnownRootsPoller } from "./known-roots.ts";
 // Most routes are read-only; writes are the state machine (deterministic replay) plus a
 // few validate→store POST endpoints (POST /api/contracts and the offer DA-ingestion
 // endpoints below). The operator service builds + submits settlement transactions.
+// The operator service the node launches to run the 90% settlement (POST /api/start).
+const OPERATOR_BASE = process.env["OPERATOR_URL"] ?? "http://127.0.0.1:3340";
+
 export const apiRouter: StartConfigApiRouter = async function (
   server: any,
   dbConn: any,
@@ -172,8 +175,46 @@ export const apiRouter: StartConfigApiRouter = async function (
       }
     }
     emitAppEvent({ type: "offer_accepted", contractAddress: contractAddr, offerId: id, tokens: tokens.toString(), night: night.toString() });
+    // 90% trigger: if committed ZSwaps just crossed the [90%, 100%] band, durably mark the
+    // batch started + launch the operator (non-blocking on the settlement). See maybeStartBatch.
+    await maybeStartBatch(contractAddr, camp).catch((e) => console.warn("[PRESALE] batch trigger error:", e));
     return { offerId: id, tokens: tokens.toString(), night: night.toString() };
   });
+
+  // ── 90% batch trigger ───────────────────────────────────────────────────────
+  // When committed ZSwaps cross the [90%, 100%] band, durably mark the batch started (atomic
+  // once-guard via batch_state) and launch the operator's POST /api/start. Non-blocking on the
+  // (long) settlement; if the launch fails we clear batch_state so a later POST retries.
+  async function maybeStartBatch(contractAddr: string, camp: any): Promise<void> {
+    const threshold90 = BigInt(camp.threshold90 ?? 0);
+    if (threshold90 <= 0n) return; // gate-free sale — buyers self-serve, no 90% batch
+    const target = BigInt(camp.target_tokens ?? 0);
+    const sold = BigInt(camp.tokens_sold ?? 0);
+    const pend = await db.getPendingOffers.run({ contract_address: contractAddr }, dbConn);
+    const committed = pend.reduce((a: bigint, o: any) => a + BigInt(o.tokens), 0n);
+    const total = sold + committed; // committed + already-sold, toward target
+    if (total < threshold90 || total > target) return; // not in the [90%, 100%] band
+    const marked = await db.markBatchStarted.run({ contract_address: contractAddr }, dbConn);
+    if (marked.length === 0) return; // already started — durable once-guard
+    console.log(`[PRESALE] batch start: committed ${committed} + sold ${sold} in [${threshold90}, ${target}] — launching operator for ${contractAddr.slice(0, 12)}…`);
+    // Launch the operator's start command; don't block the POST response on the settlement.
+    fetch(`${OPERATOR_BASE}/api/start`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ contractAddress: contractAddr }),
+    })
+      .then(async (res: any) => {
+        if (!res.ok) {
+          const t = await res.text().catch(() => "");
+          console.warn(`[PRESALE] operator /api/start ${res.status}: ${t.slice(0, 200)} — clearing batch_state for retry`);
+          await db.deleteBatchState.run({ contract_address: contractAddr }, dbConn).catch(() => {});
+        }
+      })
+      .catch(async (e: any) => {
+        console.warn(`[PRESALE] operator /api/start unreachable (${e?.message ?? e}) — clearing batch_state for retry`);
+        await db.deleteBatchState.run({ contract_address: contractAddr }, dbConn).catch(() => {});
+      });
+  }
 
   // GET /api/offers/pending[?contract=] — pending offers for the operator batcher to merge.
   server.get("/api/offers/pending", async (request: any) => {

@@ -601,3 +601,88 @@ const deleteOfferIR: any = {"usedParamSet":{"id":true},"params":[{"name":"id","r
 export const deleteOffer = new PreparedQuery<IDeleteOfferParams,IDeleteOfferResult>(deleteOfferIR);
 
 
+/** 'MarkBatchStarted' parameters type */
+export interface IMarkBatchStartedParams {
+  contract_address: string;
+}
+
+/** 'MarkBatchStarted' return type */
+export interface IMarkBatchStartedResult {
+  contract_address: string;
+}
+
+/** 'MarkBatchStarted' query type */
+export interface IMarkBatchStartedQuery {
+  params: IMarkBatchStartedParams;
+  result: IMarkBatchStartedResult;
+}
+
+const markBatchStartedIR: any = {"usedParamSet":{"contract_address":true},"params":[{"name":"contract_address","required":true,"transform":{"type":"scalar"},"locs":[{"a":51,"b":68}]}],"statement":"INSERT INTO batch_state (contract_address)\nVALUES (:contract_address!)\nON CONFLICT (contract_address) DO NOTHING\nRETURNING contract_address"};
+
+/**
+ * Query generated from SQL:
+ * ```
+ * INSERT INTO batch_state (contract_address)
+ * VALUES (:contract_address!)
+ * ON CONFLICT (contract_address) DO NOTHING
+ * RETURNING contract_address
+ * ```
+ */
+export const markBatchStarted = new PreparedQuery<IMarkBatchStartedParams,IMarkBatchStartedResult>(markBatchStartedIR);
+
+
+/** 'IsBatchStarted' parameters type */
+export interface IIsBatchStartedParams {
+  contract_address: string;
+}
+
+/** 'IsBatchStarted' return type */
+export interface IIsBatchStartedResult {
+  contract_address: string;
+}
+
+/** 'IsBatchStarted' query type */
+export interface IIsBatchStartedQuery {
+  params: IIsBatchStartedParams;
+  result: IIsBatchStartedResult;
+}
+
+const isBatchStartedIR: any = {"usedParamSet":{"contract_address":true},"params":[{"name":"contract_address","required":true,"transform":{"type":"scalar"},"locs":[{"a":66,"b":83}]}],"statement":"SELECT contract_address FROM batch_state WHERE contract_address = :contract_address! LIMIT 1"};
+
+/**
+ * Query generated from SQL:
+ * ```
+ * SELECT contract_address FROM batch_state WHERE contract_address = :contract_address! LIMIT 1
+ * ```
+ */
+export const isBatchStarted = new PreparedQuery<IIsBatchStartedParams,IIsBatchStartedResult>(isBatchStartedIR);
+
+
+/** 'DeleteBatchState' parameters type */
+export interface IDeleteBatchStateParams {
+  contract_address: string;
+}
+
+/** 'DeleteBatchState' return type */
+export interface IDeleteBatchStateResult {
+  contract_address: string;
+}
+
+/** 'DeleteBatchState' query type */
+export interface IDeleteBatchStateQuery {
+  params: IDeleteBatchStateParams;
+  result: IDeleteBatchStateResult;
+}
+
+const deleteBatchStateIR: any = {"usedParamSet":{"contract_address":true},"params":[{"name":"contract_address","required":true,"transform":{"type":"scalar"},"locs":[{"a":49,"b":66}]}],"statement":"DELETE FROM batch_state WHERE contract_address = :contract_address!\nRETURNING contract_address"};
+
+/**
+ * Query generated from SQL:
+ * ```
+ * DELETE FROM batch_state WHERE contract_address = :contract_address!
+ * RETURNING contract_address
+ * ```
+ */
+export const deleteBatchState = new PreparedQuery<IDeleteBatchStateParams,IDeleteBatchStateResult>(deleteBatchStateIR);
+
+

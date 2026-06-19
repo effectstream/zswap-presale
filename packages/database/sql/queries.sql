@@ -103,3 +103,16 @@ RETURNING id;
 /* @name DeleteOffer */
 DELETE FROM offers WHERE id = :id!
 RETURNING id;
+
+/* @name MarkBatchStarted */
+INSERT INTO batch_state (contract_address)
+VALUES (:contract_address!)
+ON CONFLICT (contract_address) DO NOTHING
+RETURNING contract_address;
+
+/* @name IsBatchStarted */
+SELECT contract_address FROM batch_state WHERE contract_address = :contract_address! LIMIT 1;
+
+/* @name DeleteBatchState */
+DELETE FROM batch_state WHERE contract_address = :contract_address!
+RETURNING contract_address;
