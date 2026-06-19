@@ -45,7 +45,6 @@ import {
 } from "./wallet-manager.ts";
 import { buildOffers } from "./offer-builder.ts";
 import { exchangeAll, autoBatchIfReady, startNodeOfferSubscription } from "./exchange.ts";
-import { validatePostedOffer, registerOfferNullifiers, checkOfferLiveness } from "./real-buyer.ts";
 import { cancelAll } from "./cancel.ts";
 import { withdraw } from "./withdraw.ts";
 import { redeploy } from "./deploy.ts";
@@ -214,37 +213,11 @@ app.post("/api/wallets/batch", async (req, reply) => {
 });
 
 // ────────────────────────────────────────────────────────────────────────────
-// POST /api/fund-address {shieldedAddress, night} — fund an ARBITRARY shielded
-// address from the master with one exact coin. Lets a real browser wallet (created
-// via @effectstream/wallets) acquire the exact NIGHT coin a client-side exchange
-// needs. (Operator/test convenience — on mainnet buyers already hold NIGHT.)
-// ────────────────────────────────────────────────────────────────────────────
-app.post("/api/fund-address", async (req, reply) => {
-  const body = (req.body as any) ?? {};
-  const shieldedAddress = String(body.shieldedAddress ?? "");
-  const night = BigInt(body.night ?? 0);
-  if (!shieldedAddress) return send(reply, 400, { error: "shieldedAddress required" });
-  if (night <= 0n) return send(reply, 400, { error: "night must be > 0" });
-  try {
-    await serialize(async () => {
-      const master = await getMaster();
-      await waitForShieldedAmount(master.handle.result.wallet, NIGHT_COLOR, night, 600_000, (bal) =>
-        emit("fund", `master NIGHT balance=${bal} (need >= ${night})`),
-      );
-      await fundShielded(master.handle.result, shieldedAddress, night, (m) => emit("fund", m));
-    });
-    send(reply, 200, { shieldedAddress, night });
-  } catch (e) {
-    handleError(reply, e, "fund-address");
-  }
-});
-
-// ────────────────────────────────────────────────────────────────────────────
 // POST /api/fund-seed {seed, night} — the undeployed dev faucet. The browser owns a
 // persistent seed; the operator derives its shielded address (from the seed) and
 // funds it with EXACTLY `night` NIGHT (one coin) so the buyer's in-browser exchange
 // has the exact coin to spend. Reuses the proven object-based funding path (a string
-// shielded address can't be funded — see /api/fund-address). On real networks buyers
+// shielded address can't be funded directly — the SDK funds an address OBJECT). On real networks buyers
 // fund their own wallet via the public faucet (the Faucet tab) instead.
 // ────────────────────────────────────────────────────────────────────────────
 app.post("/api/fund-seed", async (req, reply) => {
@@ -275,29 +248,6 @@ app.post("/api/fund-seed", async (req, reply) => {
 });
 
 // ────────────────────────────────────────────────────────────────────────────
-// POST /api/buyer-seed {night} — create + fund a buyer wallet, return its SEED so a
-// real browser wallet (@effectstream/wallets MidnightLocal) can adopt the same
-// funded identity. Sidesteps shielded-address serialization (the SDK funds to an
-// address OBJECT, not a string). Operator/test convenience — on mainnet buyers
-// already hold NIGHT and bring their own wallet.
-// ────────────────────────────────────────────────────────────────────────────
-app.post("/api/buyer-seed", async (req, reply) => {
-  const body = (req.body as any) ?? {};
-  const night = BigInt(body.night ?? 0);
-  if (night <= 0n) return send(reply, 400, { error: "night must be > 0" });
-  try {
-    const result = await serialize(async () => {
-      const [rec] = await createBuyers(1, "browser-buyer");
-      await fundBuyer(rec, night);
-      return { seed: rec.seed, walletId: rec.id, shieldedAddress: rec.shieldedAddress, night };
-    });
-    send(reply, 200, result);
-  } catch (e) {
-    handleError(reply, e, "buyer-seed");
-  }
-});
-
-// ────────────────────────────────────────────────────────────────────────────
 // POST /api/offers/build {walletIds?} — build pending exchange offers
 // ────────────────────────────────────────────────────────────────────────────
 app.post("/api/offers/build", async (req, reply) => {
@@ -314,51 +264,6 @@ app.post("/api/offers/build", async (req, reply) => {
     );
   } catch (e) {
     handleError(reply, e, "offers/build");
-  }
-});
-
-// ────────────────────────────────────────────────────────────────────────────
-// POST /api/offers {tokens, provenTx (hex), buyerAddress?} — a REAL buyer POSTs the
-// PROVEN, serialized ("unbound") offer they built + proved client-side. The operator
-// validates (deserialize + price + segment-0 deltas; full proof verification deferred)
-// and ACCUMULATES it as a pending exchange offer carrying the proven bytes. Crossing
-// 90% auto-fires the batch (the operator merges the proven offers into the gated call).
-// ────────────────────────────────────────────────────────────────────────────
-app.post("/api/offers", async (req, reply) => {
-  const body = (req.body as any) ?? {};
-  const tokens = BigInt(body.tokens ?? 0);
-  const provenHex = String(body.provenTx ?? "").replace(/^0x/, "");
-  const buyerAddress = typeof body.buyerAddress === "string" ? body.buyerAddress : undefined;
-  if (tokens <= 0n) return send(reply, 400, { error: "tokens must be > 0" });
-  if (!/^[0-9a-fA-F]+$/.test(provenHex) || provenHex.length < 2) {
-    return send(reply, 400, { error: "provenTx (hex) required" });
-  }
-  try {
-    const providers = await getMasterProviders();
-    const campaign = await readOnChainCampaign(providers, store.contractAddress);
-    if (!campaign) throw new Error("could not read on-chain campaign");
-    if (campaign.status !== 0) throw new Error(`sale status is ${campaign.status} (not open)`);
-    const night = campaign.price * tokens; // operator-authoritative (not trusted from the body)
-    const provenTx = new Uint8Array(Buffer.from(provenHex, "hex"));
-    // Validate (deserialize + price + deltas + wellFormed crypto), dedup the offer's
-    // nullifiers (no double-POSTing the same coin), then chain liveness (the coin is
-    // unspent on chain + its merkle root is a known recent chain root). Together: an
-    // accumulated offer is provably settle-able, so the 90% trigger is trustworthy.
-    const { nullifiers, inputRoots } = validatePostedOffer(provenTx, tokens, night, store.contractAddress);
-    registerOfferNullifiers(nullifiers);
-    await checkOfferLiveness(nullifiers, inputRoots);
-
-    const id = store.nextOfferId();
-    store.offers.set(id, { id, walletId: `posted-${id}`, tokens, night, kind: "exchange", status: "pending", provenTx, buyerAddress });
-    emit("offer", `accepted POSTed buyer offer ${id} (${tokens} TOKENX, ${night} NIGHT)${buyerAddress ? ` from ${buyerAddress.slice(0, 16)}…` : ""}`, { offerId: id });
-    send(reply, 200, { offerId: id, tokens, night });
-
-    // Auto-batch (lifecycle D): the accumulation may now cross 90% → run the batch series.
-    serialize(() => autoBatchIfReady()).catch((e) =>
-      emit("error", `auto-batch failed: ${e instanceof Error ? e.message : e}`),
-    );
-  } catch (e) {
-    handleError(reply, e, "offers");
   }
 });
 

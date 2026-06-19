@@ -54,7 +54,7 @@ async function submitViaBalancer(provenTx: any): Promise<string> {
  * Pre-90% (gated) path: build + prove the buyer's OWN unbalanced NIGHT→TOKENX offer
  * client-side — NIGHT input (any coin >= cost) + self-addressed TOKENX output + NIGHT
  * change, NO contract call — and return the serialized PROVEN ("unbound") tx as hex,
- * ready to POST to the operator (POST /api/offers). The operator merges it into the
+ * ready to POST to the sync node (POST /sync/api/offers). The operator's batcher merges it into the
  * gated `exchange` it proves with the intermediary secret (it holds the secret; the
  * buyer never does), settling the buyer at the 90% batch. The proven offer round-trips
  * via Transaction.deserialize("signature","proof","pre-binding",…) on the operator.

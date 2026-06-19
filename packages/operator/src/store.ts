@@ -46,10 +46,10 @@ export interface OfferRecord {
   // deno-lint-ignore no-explicit-any
   legs?: any;
   /**
-   * REAL buyer offers (POSTed via /api/offers): the serialized PROVEN ("unbound")
-   * buyer tx. When present the batch MERGES this proven offer in (the buyer proved
-   * their own spend); when absent the offer is operator-simulated (the operator builds
-   * + proves the buyer legs from a wallet it owns). See exchange.ts.
+   * Vestigial on the operator store: POSTed proven offers now live in the sync-node
+   * `offers` table (the batcher fetches them at merge time — see exchange.ts + node
+   * `POST /api/offers`). This RAM store holds operator-built SIM offers only, which carry
+   * no provenTx.
    */
   provenTx?: Uint8Array;
   /** buyer's human-readable shielded address (POSTed offers — for display/holdings) */

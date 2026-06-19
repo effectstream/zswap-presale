@@ -310,7 +310,8 @@ export async function postedOfferBatchTest(): Promise<void> {
     }
   });
 
-  // Accumulate it as a pending exchange offer carrying the proven bytes (what /api/offers does).
+  // Accumulate it as a pending exchange offer carrying the proven bytes (what the node's
+  // POST /api/offers does in production; this test drives the operator merge path directly).
   const id = store.nextOfferId();
   store.offers.set(id, { id, walletId: `posted-${id}`, tokens: 1n, night: PRICE, kind: "exchange", status: "pending", provenTx });
 
