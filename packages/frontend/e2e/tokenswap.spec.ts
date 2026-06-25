@@ -1,14 +1,14 @@
 import { test, expect } from "@playwright/test";
 
 /**
- * TOKENX faucet/swap e2e — driven against the LIVE stack (`bun run dev`). Exercises the
- * four ops in the Faucet tab's "TOKENX swap" card, each of which is built + proven in the
+ * USDMx faucet/swap e2e — driven against the LIVE stack (`bun run dev`). Exercises the
+ * four ops in the Faucet tab's "USDMx swap" card, each of which is built + proven in the
  * connected browser wallet and submitted via the balancer (which pays the DUST fee):
  *
- *   mintShielded   — mint private (ZSwap) TOKENX to the wallet
- *   mintUnshielded — mint public (UTXO) TOKENX to the wallet
- *   unshield       — spend a shielded TOKENX coin, receive unshielded
- *   shield         — spend unshielded TOKENX, receive shielded
+ *   mintShielded   — mint private (ZSwap) USDMx to the wallet
+ *   mintUnshielded — mint public (UTXO) USDMx to the wallet
+ *   unshield       — spend a shielded USDMx coin, receive unshielded
+ *   shield         — spend unshielded USDMx, receive shielded
  *
  * The operator deploys the swap contract lazily (GET /api/tokenswap/config) and the
  * frontend serves the tokenswap ZK keys (vite zkArtifacts). Proving + balancing take a
@@ -39,7 +39,7 @@ async function runOp(page: import("@playwright/test").Page, label: RegExp, amoun
   return { ok: ok?.trim() ?? null, err: err?.trim() ?? null };
 }
 
-test("TOKENX faucet: mint shielded + mint unshielded + unshield via the balancer", async ({ page }) => {
+test("USDMx faucet: mint shielded + mint unshielded + unshield via the balancer", async ({ page }) => {
   test.setTimeout(20 * 60_000);
 
   await page.goto("/");
@@ -50,9 +50,9 @@ test("TOKENX faucet: mint shielded + mint unshielded + unshield via the balancer
   await page.waitForFunction(() => !/Connecting…/.test(document.body.innerText), undefined, { timeout: 120_000 });
   await page.waitForTimeout(2_000);
 
-  // Faucet tab → the TOKENX swap card.
+  // Faucet tab → the USDMx swap card.
   await page.getByRole("tab", { name: /Faucet/i }).click();
-  await expect(page.getByText("TOKENX swap")).toBeVisible();
+  await expect(page.getByText("USDMx swap")).toBeVisible();
 
   // 1) Mint shielded + unshielded (self-contained; the contract mints + creates the output).
   const ms = await runOp(page, /^Mint shielded/i, 1000);
@@ -82,7 +82,7 @@ test("TOKENX faucet: mint shielded + mint unshielded + unshield via the balancer
  *   claim   — reveals the secret; a signature-free shielded mint that rides the balancer.
  * Slow: the deposit's dust provisioning takes a minute or two.
  */
-test("TOKENX shield: 2-step deposit→claim (self-submit deposit + balancer claim)", async ({ page }) => {
+test("USDMx shield: 2-step deposit→claim (self-submit deposit + balancer claim)", async ({ page }) => {
   test.setTimeout(20 * 60_000);
 
   await page.goto("/");
@@ -91,20 +91,20 @@ test("TOKENX shield: 2-step deposit→claim (self-submit deposit + balancer clai
   await page.waitForFunction(() => !/Connecting…/.test(document.body.innerText), undefined, { timeout: 120_000 });
   await page.waitForTimeout(2_000);
   await page.getByRole("tab", { name: /Faucet/i }).click();
-  await expect(page.getByText("TOKENX swap")).toBeVisible();
+  await expect(page.getByText("USDMx swap")).toBeVisible();
 
-  // Mint unshielded TOKENX (the thing we'll shield), then let the wallet sync it.
+  // Mint unshielded USDMx (the thing we'll shield), then let the wallet sync it.
   const mu = await runOp(page, /^Mint unshielded/i, 1000);
   console.log("mintUnshielded:", mu.ok ?? mu.err);
   expect(mu.ok, `mintUnshielded failed: ${mu.err}`).toContain("✓");
   await page.waitForTimeout(20_000);
 
-  // Step 1: deposit (self-submit; provisions DUST + spends the unshielded TOKENX into escrow).
+  // Step 1: deposit (self-submit; provisions DUST + spends the unshielded USDMx into escrow).
   const dep = await runOp(page, /Deposit/i, 1000);
   console.log("deposit:", dep.ok ?? dep.err);
   expect(dep.ok, `deposit failed: ${dep.err}`).toContain("✓");
 
-  // Step 2: claim (reveal the secret → mint the escrowed shielded TOKENX, via the balancer).
+  // Step 2: claim (reveal the secret → mint the escrowed shielded USDMx, via the balancer).
   await page.waitForTimeout(10_000);
   const clm = await runOp(page, /Claim/i, 1000);
   console.log("claim:", clm.ok ?? clm.err);
