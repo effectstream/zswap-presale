@@ -6,7 +6,7 @@ import {
 import { PrimitiveTypeMidnightGeneric, PrimitiveTypeMidnightNullifier } from "@effectstream/sm/builtin";
 import { midnightNetworkConfig } from "@effectstream/midnight-contracts/midnight-env";
 import { PreorderContract } from "@midnight-preorder/contract-preorder";
-import { getConnection } from "@effectstream/db";
+import { getConnection, getPage } from "@effectstream/db";
 
 import { midnightContract } from "./env.ts";
 
@@ -15,17 +15,14 @@ let launchStartTime: number | undefined;
 
 const dbConn = getConnection();
 try {
-  const result = await dbConn.query(`
-    SELECT * FROM effectstream.sync_protocol_pagination
-    WHERE protocol_name = '${mainSyncProtocolName}'
-    ORDER BY page_number ASC
-    LIMIT 1
-  `);
-  if (!result || !result.rows.length) {
+  // The earliest pagination page for the main protocol — via the framework's pgtyped
+  // query (no raw SQL). `page` is JSONB; we only need its `root` timestamp.
+  const rows = await getPage.run({ protocol_name: mainSyncProtocolName }, dbConn);
+  if (!rows.length) {
     throw new Error("DB is empty");
   }
-  launchStartTime = result.rows[0].page.root -
-    (result.rows[0].page_number * 1000);
+  const { page, page_number } = rows[0];
+  launchStartTime = (page as { root: number }).root - page_number * 1000;
 } catch {
   // DB not initialized yet — start the NTP clock now.
 }
@@ -73,21 +70,30 @@ export const config = new ConfigBuilder()
         }),
       )
   )
-  .buildPrimitives((builder) =>
-    builder.addPrimitive(
-      (syncProtocols) => (syncProtocols as any).parallelMidnight,
-      () => ({
-        name: "PreorderState",
-        type: PrimitiveTypeMidnightGeneric,
-        startBlockHeight: 1,
-        contractAddress: midnightContract!.contractAddress,
-        stateMachinePrefix: "preorder-state",
-        // Decode the contract ledger into named fields (price, targetTokens,
-        // tokensSold, nightReceived, exchangeCount, cancelCount, status, nightVault, …).
-        contract: { ledger: PreorderContract.ledger },
-        networkId: midnightNetworkConfig.id,
-      }),
-    ).addPrimitive(
+  .buildPrimitives((builder) => {
+    // The boot contract (if one is deployed at start) is indexed per-block by the
+    // PreorderState STM primitive. There is NO contract deployed at start anymore, so
+    // skip it when none is present — user-deployed presales are picked up by the runtime
+    // poller (tracked_contracts) instead. The nullifier primitive always runs.
+    let b = builder;
+    if (midnightContract) {
+      const bootAddress = midnightContract.contractAddress;
+      b = b.addPrimitive(
+        (syncProtocols) => (syncProtocols as any).parallelMidnight,
+        () => ({
+          name: "PreorderState",
+          type: PrimitiveTypeMidnightGeneric,
+          startBlockHeight: 1,
+          contractAddress: bootAddress,
+          stateMachinePrefix: "preorder-state",
+          // Decode the contract ledger into named fields (price, targetTokens,
+          // tokensSold, nightReceived, exchangeCount, cancelCount, status, nightVault, …).
+          contract: { ledger: PreorderContract.ledger },
+          networkId: midnightNetworkConfig.id,
+        }),
+      );
+    }
+    return b.addPrimitive(
       (syncProtocols) => (syncProtocols as any).parallelMidnight,
       () => ({
         // Phase 4B: index every shielded nullifier spend on chain → spent_nullifiers,
@@ -98,6 +104,6 @@ export const config = new ConfigBuilder()
         stateMachinePrefix: "midnight-nullifier",
         networkId: midnightNetworkConfig.id,
       }),
-    )
-  )
+    );
+  })
   .build();

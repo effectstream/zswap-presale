@@ -32,20 +32,24 @@ function statusCode(v: unknown): CampaignStatus {
 function nightModeCode(v: unknown): NightMode {
   if (v === 1) return 1;
   if (typeof v === "string" && v.toLowerCase() === "released") return 1;
-  return 0; // 0 / "locked" / pump.fun
+  return 0; // 0 / "locked"
 }
 
 /** Map a sync-node campaign row (snake_case, see packages/database) to a TrackedCampaign. */
 export function mapTrackedCampaign(row: Record<string, unknown> | null | undefined): TrackedCampaign | null {
   if (!row || typeof row.contract_address !== "string") return null;
   const name = typeof row.token_name === "string" && row.token_name.trim() !== "" ? row.token_name : undefined;
+  // On-chain token counts are BASE units; normalize to FULL tokens (÷ 10^decimals). See mapCampaign.
+  const decimals = num(row.decimals ?? 8);
+  const scale = 10 ** decimals;
   return {
     contractAddress: row.contract_address,
     label: typeof row.label === "string" ? row.label : undefined,
     price: num(row.price),
-    targetTokens: num(row.target_tokens),
-    threshold90: num(row.threshold90),
-    tokensSold: num(row.tokens_sold),
+    decimals,
+    targetTokens: num(row.target_tokens) / scale,
+    threshold90: num(row.threshold90) / scale,
+    tokensSold: num(row.tokens_sold) / scale,
     nightReceived: num(row.night_received),
     status: statusCode(row.status),
     exchangeCount: num(row.exchange_count),

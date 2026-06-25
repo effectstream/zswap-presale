@@ -90,12 +90,15 @@ function optName(v: unknown): string | undefined {
 
 function normalizeState(raw: any): HarnessState {
   const c = raw?.campaign;
+  const decimals = c ? num(c.decimals ?? 8) : 8;
+  const scale = 10 ** decimals;
   const campaign: Campaign | null = c
     ? {
         price: num(c.price),
-        targetTokens: num(c.targetTokens),
-        threshold90: num(c.threshold90),
-        tokensSold: num(c.tokensSold),
+        decimals,
+        targetTokens: num(c.targetTokens) / scale,
+        threshold90: num(c.threshold90) / scale,
+        tokensSold: num(c.tokensSold) / scale,
         nightReceived: num(c.nightReceived),
         status: statusCode(c.status),
         exchangeCount: num(c.exchangeCount),

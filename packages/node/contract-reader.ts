@@ -9,6 +9,8 @@ import { queryLedger } from "@midnight-preorder/engine/core";
 
 export interface CampaignFields {
   price: bigint;
+  decimals: number;
+  scale: bigint;
   targetTokens: bigint;
   threshold90: bigint;
   tokensSold: bigint;
@@ -54,6 +56,8 @@ export async function readCampaignFor(address: string): Promise<CampaignFields |
     }
     return {
       price: big(l.price),
+      decimals: Number(l.decimals ?? 0n),
+      scale: big(l.scale ?? 1n),
       targetTokens: big(l.targetTokens),
       threshold90: big(l.threshold90),
       tokensSold: big(l.tokensSold),

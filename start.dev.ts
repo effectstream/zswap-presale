@@ -41,7 +41,23 @@ if (!list.includes("${COMPACT_VERSION}")) {
 console.log("compact v${COMPACT_VERSION} is available");
 `.trim();
 
-const midnightDeps = [MidnightNames.CONTRACT_DEPLOY];
+// No contract is deployed at start — drop the orchestrator's CONTRACT_DEPLOY step. Users
+// deploy a presale from the UI (My Presales ▸ Deploy a presale), which auto-tracks it via
+// the sync-node poller. Everything else (node/indexer/proof + their waits) is unchanged.
+const midnightProcs = launchMidnight(
+  "@midnight-preorder/contracts-midnight",
+  { cwd: path.join(root, "packages/contracts-midnight") },
+  { env: { MIDNIGHT_STORAGE_PASSWORD: "YourPasswordMy1!" } },
+).filter((p) => p.name !== MidnightNames.CONTRACT_DEPLOY);
+
+// Services need the Midnight infra ready + the contract COMPILED (for runtime deploys and
+// the frontend's bundled ZK keys) — but no longer a deployed contract.
+const stackReady = [
+  MidnightNames.NODE_WAIT,
+  MidnightNames.INDEXER_WAIT,
+  MidnightNames.PROOF_SERVER_WAIT,
+  "compact-build",
+];
 
 export default {
   processes: [
@@ -64,14 +80,16 @@ export default {
       dependsOn: ["compact-check"],
     },
 
-    ...launchMidnight(
-      "@midnight-preorder/contracts-midnight",
-      { cwd: path.join(root, "packages/contracts-midnight") },
-      {
-        env: { MIDNIGHT_STORAGE_PASSWORD: "YourPasswordMy1!" },
-        dependsOn: ["compact-build"],
-      },
-    ),
+    {
+      name: "contract-clean",
+      description: "Start with NO deployed contract — remove any stale deployed-address file",
+      cwd: path.join(root, "packages/contracts-midnight"),
+      args: ["-e", "require('node:fs').rmSync('contract-preorder.undeployed.json', { force: true })"],
+      waitToExit: true,
+      dependsOn: ["compact-check"],
+    },
+
+    ...midnightProcs,
 
     {
       name: "sync",
@@ -80,7 +98,7 @@ export default {
       waitToExit: false,
       type: "system-dependency",
       env: { PGLITE: "true" },
-      dependsOn: [DbNames.PGLITE_WAIT, ...midnightDeps],
+      dependsOn: [DbNames.PGLITE_WAIT, ...stackReady, "contract-clean"],
     },
 
     {
@@ -92,7 +110,7 @@ export default {
       env: { MIDNIGHT_STORAGE_PASSWORD: "YourPasswordMy1!" },
       link: "http://localhost:3334",
       stopProcessAtPort: [3334],
-      dependsOn: [...midnightDeps],
+      dependsOn: [...stackReady],
     },
 
     {
@@ -104,7 +122,7 @@ export default {
       env: { MIDNIGHT_STORAGE_PASSWORD: "YourPasswordMy1!" },
       link: "http://localhost:3340",
       stopProcessAtPort: [3340],
-      dependsOn: [...midnightDeps],
+      dependsOn: [...stackReady, "contract-clean"],
     },
 
     {
@@ -116,7 +134,7 @@ export default {
       type: "system-dependency",
       link: "http://localhost:10599",
       stopProcessAtPort: [10599],
-      dependsOn: [...midnightDeps],
+      dependsOn: [...stackReady],
     },
   ],
 } satisfies OrchestratorConfig;
