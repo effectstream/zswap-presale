@@ -95,11 +95,15 @@ export interface CampaignCache {
   cancelCount: bigint;
   nightMode: number; // 0=locked 1=released
   tokenName: string;
+  tokenSymbol: string;
   vaultValue: bigint;
 }
 
 class Store {
   contractAddress = "";
+  /** The tokenswap contract address whose minted token (USDMx) the presale is paid in.
+      Resolved + baked into the presale at deploy; used to derive the USDMx payment color. */
+  tokenswapAddress = "";
   wallets = new Map<string, WalletRecord>();
   offers = new Map<string, OfferRecord>();
   exchanges: ExchangeRecord[] = [];

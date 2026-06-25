@@ -135,7 +135,7 @@ app.get("/api/events", (req, reply) => {
 });
 
 // ────────────────────────────────────────────────────────────────────────────
-// POST /api/deploy {price?, target?, nightReleased?, tokenName?} — redeploy a fresh presale
+// POST /api/deploy {price?, target?, nightReleased?, tokenName?, tokenSymbol?} — redeploy a fresh presale
 // ────────────────────────────────────────────────────────────────────────────
 app.post("/api/deploy", async (req, reply) => {
   const body = (req.body as any) ?? {};
@@ -145,9 +145,10 @@ app.post("/api/deploy", async (req, reply) => {
   const threshold90 = body.threshold90 !== undefined ? BigInt(body.threshold90) : undefined;
   const nightReleased = typeof body.nightReleased === "boolean" ? body.nightReleased : undefined;
   const tokenName = typeof body.tokenName === "string" ? body.tokenName : undefined;
+  const tokenSymbol = typeof body.tokenSymbol === "string" ? body.tokenSymbol : undefined;
   try {
     const result = await serialize(async () => {
-      const r = await redeploy({ price, target, threshold90, nightReleased, tokenName });
+      const r = await redeploy({ price, target, threshold90, nightReleased, tokenName, tokenSymbol });
       // warm the master + campaign cache for the new address
       await getMaster();
       await buildState(true);

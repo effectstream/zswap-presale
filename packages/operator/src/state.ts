@@ -27,6 +27,7 @@ export interface StateResponse {
     cancelCount: string;
     nightMode: string; // "locked" | "released"
     tokenName: string;
+    tokenSymbol: string;
     vaultValue: string;
   } | null;
   wallets: Array<{
@@ -76,6 +77,7 @@ export async function buildState(refreshChain = true): Promise<StateResponse> {
         cancelCount: store.campaign.cancelCount.toString(),
         nightMode: NIGHT_MODE_NAME[store.campaign.nightMode] ?? String(store.campaign.nightMode),
         tokenName: store.campaign.tokenName ?? "",
+        tokenSymbol: store.campaign.tokenSymbol ?? "",
         vaultValue: store.campaign.vaultValue.toString(),
       }
     : null;

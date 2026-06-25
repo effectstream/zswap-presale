@@ -39,19 +39,26 @@ export const apiRouter: StartConfigApiRouter = async function (
     return rows[0] ?? null;
   });
 
-  // POST /api/contracts {address} — register a contract to track. Validates by
+  // POST /api/contracts {address, wallet?} — register a contract to track. Validates by
   // decoding its on-chain ledger via the indexer (readCampaignFor → null = invalid),
   // then persists it + upserts its campaign immediately; the poller keeps it fresh.
-  // (Mirrors zswap-da's /api/zswap/submit validate→store→display shape.)
+  // `wallet` (the connected browser wallet that deployed it) is stored as the deployer so
+  // the UI can show a "presales you deployed" section. (Mirrors zswap-da's validate→store shape.)
   server.post("/api/contracts", async (request: any, reply: any) => {
     const body = request?.body ?? {};
     const address = String(body.address ?? body.contractAddress ?? "").trim();
     if (!address) return reply.code(400).send({ error: "address required" });
+    // The deployer wallet is required — every tracked presale must record who deployed it
+    // (powers "Presales you deployed"). Reject an empty/missing wallet rather than store "".
+    const deployer = String(body.wallet ?? body.deployer ?? "").trim();
+    if (!deployer) {
+      return reply.code(400).send({ error: "WALLET_REQUIRED", reason: "a deployer wallet address is required" });
+    }
     const c = await readCampaignFor(address);
     if (!c) {
       return reply.code(400).send({ error: "INVALID_CONTRACT", reason: "not a deployed ZSwapPresale contract" });
     }
-    await insertTrackedContract.run({ contract_address: address, label: String(body.label ?? "") }, dbConn);
+    await insertTrackedContract.run({ contract_address: address, label: String(body.label ?? ""), deployer }, dbConn);
     await upsertCampaign.run(campaignUpsertParams(address, c), dbConn);
     emitAppEvent({ type: "contract_tracked", contractAddress: address });
     const rows = await getCampaign.run({ contract_address: address }, dbConn);

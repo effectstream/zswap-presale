@@ -13,7 +13,7 @@
 import { store, type OfferRecord, type WalletRecord } from "./store.ts";
 import { emit } from "./events.ts";
 import {
-  NIGHT_COLOR,
+  tokenXColor,
   findExactCoin,
   waitForShieldedSync,
   readOnChainCampaign,
@@ -38,8 +38,10 @@ export async function buildOffers(walletIds?: string[]): Promise<BuiltOffer[]> {
   const providers = await getMasterProviders();
   const campaign = await readOnChainCampaign(providers, store.contractAddress);
   if (!campaign) throw new Error("could not read on-chain campaign");
-  const price = campaign.price; // NIGHT per FULL token
+  const price = campaign.price; // USDMx per FULL token
   const scale = campaign.scale; // base units per full token
+  // The buyer pays in shielded USDMx (minted by the tokenswap contract), not NIGHT.
+  const USDMX_COLOR = tokenXColor(store.tokenswapAddress);
 
   let buyers: WalletRecord[] = store.buyers();
   if (walletIds && walletIds.length) {
@@ -69,11 +71,11 @@ export async function buildOffers(walletIds?: string[]): Promise<BuiltOffer[]> {
     // Re-run /api/offers/build once funding completes to pick up the rest.
     await waitForShieldedSync(rec.handle.result.wallet);
     try {
-      await findExactCoin(rec.handle.result.wallet, NIGHT_COLOR, night);
+      await findExactCoin(rec.handle.result.wallet, USDMX_COLOR, night);
     } catch {
       emit(
         "offer",
-        `skipping ${rec.id}: not yet funded with ${night} NIGHT (funding may still be in flight) — retry later`,
+        `skipping ${rec.id}: not yet funded with ${night} USDMx (funding may still be in flight) — retry later`,
         { walletId: rec.id },
       );
       continue;
@@ -90,7 +92,7 @@ export async function buildOffers(walletIds?: string[]): Promise<BuiltOffer[]> {
     };
     store.offers.set(id, offer);
     out.push({ id, walletId: rec.id, tokens, night, kind: "exchange", status: "pending" });
-    emit("offer", `built exchange offer ${id} for ${rec.id} (${tokens} TOKENX, ${night} NIGHT)`, {
+    emit("offer", `built exchange offer ${id} for ${rec.id} (${tokens} TOKENX, ${night} USDMx)`, {
       walletId: rec.id,
       offerId: id,
     });

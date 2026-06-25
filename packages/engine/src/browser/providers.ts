@@ -30,10 +30,16 @@ export interface LedgerSummary {
   cancelCount: string;
   nightMode: string;
   tokenName: string;
+  tokenSymbol: string;
   status: string;
+  /** The tokenswap contract address (64-hex) whose token (USDMx) the presale is paid in.
+      Buyers derive the USDMx payment color = tokenXColor(tokenswapAddress) from this. */
+  tokenswapAddress: string;
 }
 
 const s = (v: unknown): string => (typeof v === "bigint" ? v.toString() : String(v));
+const hex = (b: unknown): string =>
+  b instanceof Uint8Array ? Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("") : String(b ?? "");
 
 /** Read + decode the presale contract's on-chain ledger directly from the indexer. */
 export async function readContractLedger(cfg: MidnightConfig): Promise<LedgerSummary | null> {
@@ -54,7 +60,9 @@ export async function readContractLedger(cfg: MidnightConfig): Promise<LedgerSum
     cancelCount: s(l.cancelCount),
     nightMode: s(l.nightMode),
     tokenName: String(l.tokenName ?? ""),
+    tokenSymbol: String(l.tokenSymbol ?? ""),
     status: s(l.status),
+    tokenswapAddress: hex(l.tokenswapAddr),
   };
 }
 

@@ -23,7 +23,6 @@ import { createWitnesses } from "@midnight-preorder/contract-preorder";
 import {
   PRIVATE_STATE_ID,
   SEGMENT,
-  NIGHT_COLOR,
   tokenXColor,
   createShieldedCoinInfo,
   findExactCoin,
@@ -67,12 +66,13 @@ export async function buildProvenBuyerOffer(
   // here is equivalent to the buyer proving it client-side.
   const providers = await getMasterProviders();
   const TOKENX_COLOR: RawTokenType = tokenXColor(contractAddress);
+  const USDMX_COLOR: RawTokenType = tokenXColor(store.tokenswapAddress); // the payment token
 
   const w = buyer.handle.result.wallet;
   await waitForShieldedSync(w);
-  const { localState, coin } = await findExactCoin(w, NIGHT_COLOR, night);
-  const [, nightInput] = localState.spend(buyer.handle.result.zswapSecretKeys, coin, SEGMENT);
-  const nightInputOffer: UnprovenOffer = ZswapOffer.fromInput(nightInput, NIGHT_COLOR, night);
+  const { localState, coin } = await findExactCoin(w, USDMX_COLOR, night);
+  const [, payInput] = localState.spend(buyer.handle.result.zswapSecretKeys, coin, SEGMENT);
+  const payInputOffer: UnprovenOffer = ZswapOffer.fromInput(payInput, USDMX_COLOR, night);
 
   const wantCoin = createShieldedCoinInfo(TOKENX_COLOR, tokens);
   const tokenOutput = ZswapOutput.new(
@@ -82,7 +82,7 @@ export async function buildProvenBuyerOffer(
     buyer.handle.encryptionPublicKey,
   );
   const tokenOutputOffer: UnprovenOffer = ZswapOffer.fromOutput(tokenOutput, TOKENX_COLOR, tokens);
-  const buyerLegs: UnprovenOffer = nightInputOffer.merge(tokenOutputOffer);
+  const buyerLegs: UnprovenOffer = payInputOffer.merge(tokenOutputOffer);
 
   // A bare offer transaction (no contract call) — unbalanced on its own; it only nets
   // once merged with the contract's `exchange` (which mints TOKENX + banks the NIGHT).
@@ -112,8 +112,9 @@ export function validatePostedOffer(
   if (tokens <= 0n) throw new Error("tokens must be > 0");
   const tx = deserializeProvenBuyerOffer(provenTx); // throws on a malformed / wrong-stage blob
   const TOKENX_COLOR: RawTokenType = tokenXColor(contractAddress);
-  const seg = checkImbalances(tx, SEGMENT, NIGHT_COLOR, TOKENX_COLOR);
-  if (seg.a !== night) throw new Error(`offer NIGHT delta ${seg.a} != expected +${night} (price·tokens)`);
+  const USDMX_COLOR: RawTokenType = tokenXColor(store.tokenswapAddress); // the payment token
+  const seg = checkImbalances(tx, SEGMENT, USDMX_COLOR, TOKENX_COLOR);
+  if (seg.a !== night) throw new Error(`offer USDMx delta ${seg.a} != expected +${night} (price·tokens)`);
   if (seg.b !== -tokens) throw new Error(`offer TOKENX delta ${seg.b} != expected -${tokens}`);
   // Crypto: verify the ZK proofs (rejects forged offers that would inflate the 90% count).
   verifyOfferWellFormed(tx, new Date());
@@ -188,6 +189,7 @@ export async function exchangeProvenBuyerOffers(
   const providers = await getMasterProviders();
   const contractAddress = store.contractAddress;
   const TOKENX_COLOR: RawTokenType = tokenXColor(contractAddress);
+  const USDMX_COLOR: RawTokenType = tokenXColor(store.tokenswapAddress); // the payment token
 
   // ── Build the gated exchange() call GUARANTEED-ONLY (real intermediary secret) ──
   const intSecret = store.secrets.intermediarySecret;
@@ -240,10 +242,10 @@ export async function exchangeProvenBuyerOffers(
   }
   emit("exchange", `real-buyer: merged the exchange call with ${serializedBuyerTxs.length} proven buyer offer(s)`);
 
-  // ── Pre-flight: NIGHT + TOKENX both net to 0 in segment 0 ──
-  const seg = checkImbalances(merged, SEGMENT, NIGHT_COLOR, TOKENX_COLOR);
-  emit("exchange", `real-buyer: imbalances(seg 0) NIGHT=${seg.a}, TOKENX=${seg.b}`);
-  if (seg.a !== 0n) throw new Error(`NIGHT does not net to 0 in segment 0 (got ${seg.a})`);
+  // ── Pre-flight: USDMx + TOKENX both net to 0 in segment 0 ──
+  const seg = checkImbalances(merged, SEGMENT, USDMX_COLOR, TOKENX_COLOR);
+  emit("exchange", `real-buyer: imbalances(seg 0) USDMx=${seg.a}, TOKENX=${seg.b}`);
+  if (seg.a !== 0n) throw new Error(`USDMx does not net to 0 in segment 0 (got ${seg.a})`);
   if (seg.b !== 0n) throw new Error(`TOKENX does not net to 0 in segment 0 (got ${seg.b})`);
 
   emit("exchange", "real-buyer: merged tx assembled; forwarding to the balancing batcher (DUST + submit)…");

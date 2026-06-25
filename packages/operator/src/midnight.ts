@@ -315,6 +315,7 @@ export interface OnChainCampaign {
   threshold90: bigint; // base units
   nightMode: number; // 0=locked 1=released
   tokenName: string;
+  tokenSymbol: string;
   status: number; // 0=open 1=locked
   tokensSold: bigint; // base units
   nightReceived: bigint;
@@ -338,6 +339,7 @@ export async function readOnChainCampaign(
     threshold90: (led.threshold90 as bigint) ?? 0n,
     nightMode: Number(led.nightMode ?? 0n),
     tokenName: (led.tokenName as string) ?? "",
+    tokenSymbol: (led.tokenSymbol as string) ?? "",
     status: Number(led.status ?? 0n),
     tokensSold: (led.tokensSold as bigint) ?? 0n,
     nightReceived: (led.nightReceived as bigint) ?? 0n,
@@ -374,6 +376,7 @@ export async function fundShielded(
   receiverAddress: any,
   amount: bigint,
   onLog?: (msg: string) => void,
+  color: RawTokenType = NIGHT_COLOR,
 ): Promise<string> {
   const FUND_RETRIES = 4;
   let fundTxId: string | undefined;
@@ -385,7 +388,7 @@ export async function fundShielded(
         [
           {
             type: "shielded",
-            outputs: [{ type: NIGHT_COLOR, receiverAddress, amount }],
+            outputs: [{ type: color, receiverAddress, amount }],
           },
         ],
         { shieldedSecretKeys: master.zswapSecretKeys, dustSecretKey: master.dustSecretKey },
@@ -424,6 +427,7 @@ export async function fundShieldedMulti(
   funder: WalletResult,
   outputs: { address: any; amount: bigint }[],
   onLog?: (msg: string) => void,
+  color: RawTokenType = NIGHT_COLOR,
 ): Promise<string> {
   if (outputs.length === 0) throw new Error("fundShieldedMulti: empty outputs");
   const FUND_RETRIES = 4;
@@ -436,7 +440,7 @@ export async function fundShieldedMulti(
           {
             type: "shielded",
             outputs: outputs.map((o) => ({
-              type: NIGHT_COLOR,
+              type: color,
               receiverAddress: o.address,
               amount: o.amount,
             })),

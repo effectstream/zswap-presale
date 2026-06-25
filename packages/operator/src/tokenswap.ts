@@ -14,7 +14,11 @@ import path from "node:path";
 
 import { deployMidnightContract, type DeployConfig } from "@effectstream/midnight-contracts/deploy";
 import { midnightNetworkConfig } from "@effectstream/midnight-contracts/midnight-env";
+import { createUnprovenCallTx } from "@midnight-ntwrk/midnight-js-contracts";
+import { httpClientProofProvider } from "@midnight-ntwrk/midnight-js-http-client-proof-provider";
+import { NodeZkConfigProvider } from "@midnight-ntwrk/midnight-js-node-zk-config-provider";
 import { TokenswapContract } from "@midnight-preorder/contract-tokenswap";
+import { compileTokenswapContract } from "@midnight-preorder/engine/core";
 
 import {
   CONTRACTS_MIDNIGHT,
@@ -25,14 +29,19 @@ import {
   bootstrapFunderDust,
   readDustBalance,
   waitForUnshieldedNight,
+  networkUrls,
+  submitViaBalancer,
   FUNDER_DUST_NIGHT,
   FUNDER_DUST_PREREG_WAIT_MS,
   FUNDER_DUST_TIMEOUT_MS,
 } from "./midnight.ts";
-import { getMaster } from "./wallet-manager.ts";
+import { getMaster, getMasterProviders } from "./wallet-manager.ts";
 import { emit } from "./events.ts";
 
 const TOKEN_DOMAIN = new Uint8Array(32).fill(0x08);
+const TOKENSWAP_MANAGED = path.join(CONTRACTS_MIDNIGHT, "contract-tokenswap/src/managed");
+const TS_PRIVATE_STATE_ID = "tokenswapPrivateState";
+const TS_PRIVATE_STATE_STORE = "tokenswap-private-state";
 const ADDRESS_JSON = path.join(CONTRACTS_MIDNIGHT, "contract-tokenswap.undeployed.json");
 
 let address: string | null = null;
@@ -151,6 +160,44 @@ export async function provisionDustForSeed(seed: string): Promise<{ dust: string
   } finally {
     await stopWallet(buyer);
   }
+}
+
+/**
+ * Mint `amount` shielded USDMx directly to a recipient coin public key (32 bytes), via the
+ * tokenswap contract's mintShielded circuit. The master proves it; the balancer pays the
+ * DUST + submits (no master/buyer DUST needed). Used to fund SIM buyers with the EXACT
+ * USDMx coin they'll spend in `exchange` (mintShielded mints one coin of exactly `amount`).
+ */
+export async function mintUsdmxTo(coinPk: Uint8Array, amount: bigint): Promise<void> {
+  const addr = await getTokenswapAddress();
+  // REUSE the master's provider stack (it already holds the shared "midnight-level-db-deploy"
+  // level-db lock — building a second configureMidnightNodeProviders here would deadlock on
+  // that lock). Override only the zk-config + proof providers to point at the TOKENSWAP managed
+  // dir so mintShielded's prover key is found. Callers serialize mints (no shared-state race).
+  const base = await getMasterProviders();
+  const tsZk = new NodeZkConfigProvider(TOKENSWAP_MANAGED);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const providers: any = {
+    ...base,
+    zkConfigProvider: tsZk,
+    proofProvider: httpClientProofProvider(networkUrls.proofServer, tsZk),
+  };
+  providers.privateStateProvider.setContractAddress?.(addr);
+  await providers.privateStateProvider.set(TS_PRIVATE_STATE_ID, {}); // tokenswap has no witness secrets
+  const compiledContract = compileTokenswapContract(TOKENSWAP_MANAGED);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const callData: any = await createUnprovenCallTx(providers as never, {
+    compiledContract,
+    circuitId: "mintShielded",
+    contractAddress: addr,
+    privateStateId: TS_PRIVATE_STATE_ID,
+    args: [amount, coinPk],
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  } as any);
+  // mintShielded is self-contained (the contract mints + outputs) — prove the built tx
+  // directly and submit via the balancer (which adds DUST).
+  const proven = await providers.proofProvider.proveTx(callData.private.unprovenTx);
+  await submitViaBalancer(proven);
 }
 
 /** Network config the browser needs to build SwapCfg, plus the tokenswap address. */

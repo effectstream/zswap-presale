@@ -18,6 +18,7 @@ export type CampaignSnapshot = {
   vaultValue: bigint;
   status: "open" | "locked";
   tokenName: string;
+  tokenSymbol: string;
 };
 
 const STATUS = ["open", "locked"] as const;
@@ -57,6 +58,7 @@ export function decodeCampaignState(payload: unknown): CampaignSnapshot | null {
     // Opaque<"string"> ledger cells serialize to plain strings via makeJsonSafe();
     // best-effort (default "") so an older/odd envelope never blocks the decode.
     tokenName: toStr(findDeep(root, ["tokenName", "token_name"])),
+    tokenSymbol: toStr(findDeep(root, ["tokenSymbol", "token_symbol"])),
   };
 }
 
