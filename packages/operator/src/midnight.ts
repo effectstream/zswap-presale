@@ -308,13 +308,15 @@ export async function findExactCoin(
 // ────────────────────────────────────────────────────────────────────────────
 
 export interface OnChainCampaign {
-  price: bigint;
-  targetTokens: bigint;
-  threshold90: bigint;
-  nightMode: number; // 0=locked (pump.fun) 1=released (presale)
+  price: bigint; // NIGHT per FULL token
+  decimals: number; // 1 full token = 10^decimals base units
+  scale: bigint; // = 10^decimals
+  targetTokens: bigint; // base units
+  threshold90: bigint; // base units
+  nightMode: number; // 0=locked 1=released
   tokenName: string;
   status: number; // 0=open 1=locked
-  tokensSold: bigint;
+  tokensSold: bigint; // base units
   nightReceived: bigint;
   exchangeCount: bigint;
   cancelCount: bigint;
@@ -330,6 +332,8 @@ export async function readOnChainCampaign(
   const led: any = (PreorderContract as any).ledger(cs.data);
   return {
     price: (led.price as bigint) ?? 0n,
+    decimals: Number(led.decimals ?? 0n),
+    scale: (led.scale as bigint) ?? 1n,
     targetTokens: (led.targetTokens as bigint) ?? 0n,
     threshold90: (led.threshold90 as bigint) ?? 0n,
     nightMode: Number(led.nightMode ?? 0n),
@@ -572,18 +576,21 @@ export async function fundFunderSeed(
 // DUST bootstrap for a secondary funder (validated in probe-dust2.ts)
 // ────────────────────────────────────────────────────────────────────────────
 
-/** Sum of available UNSHIELDED NIGHT UTXOs ({utxo, meta}) in a wallet state. */
+/** Sum of available UNSHIELDED NIGHT UTXOs ({utxo, meta}) in a wallet state. Filters to the
+    NIGHT color — a wallet may also hold unshielded non-NIGHT tokens (e.g. TOKENX). */
 async function unshieldedNightTotal(wallet: WalletResult["wallet"]): Promise<bigint> {
   const s: any = await Rx.firstValueFrom(wallet.state());
   const utxos: any[] = s?.unshielded?.availableCoins ?? [];
-  return utxos.reduce((a, c) => a + (c?.utxo?.value ?? 0n), 0n);
+  return utxos.filter((c) => c?.utxo?.type === NIGHT_COLOR).reduce((a, c) => a + (c?.utxo?.value ?? 0n), 0n);
 }
 
-/** Available unregistered unshielded NIGHT UTXOs ({utxo, meta}) for a wallet. */
+/** Available unregistered unshielded NIGHT UTXOs ({utxo, meta}) for a wallet. Only NIGHT
+    UTXOs are registrable for dust — registering a non-NIGHT token (e.g. unshielded TOKENX)
+    is rejected by the node ("Token of a non-Night type received"). */
 async function unregisteredNightUtxos(wallet: WalletResult["wallet"]): Promise<any[]> {
   const s: any = await Rx.firstValueFrom(wallet.state());
   const utxos: any[] = s?.unshielded?.availableCoins ?? [];
-  return utxos.filter((c) => c?.meta?.registeredForDustGeneration === false);
+  return utxos.filter((c) => c?.meta?.registeredForDustGeneration === false && c?.utxo?.type === NIGHT_COLOR);
 }
 
 /** Wait until the unshielded + dust sub-wallets are both strictly synced. */

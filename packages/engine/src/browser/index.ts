@@ -18,4 +18,11 @@ export {
   type LedgerSummary,
 } from "./providers.ts";
 export { buildProveSubmitExchange, buildBuyerOffer } from "./exchange.ts";
+export {
+  mintShielded as swapMintShielded,
+  mintUnshielded as swapMintUnshielded,
+  depositForShield as swapDepositForShield,
+  claimShield as swapClaimShield,
+  unshield as swapUnshield,
+} from "./tokenswap.ts";
 export { readHoldings, readHoldingsAcross } from "./holdings.ts";

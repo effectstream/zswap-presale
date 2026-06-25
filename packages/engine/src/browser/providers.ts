@@ -20,6 +20,8 @@ const buyerPrivateState = () => ({ intermediarySecret: new Uint8Array(32), owner
 
 export interface LedgerSummary {
   price: string;
+  decimals: string;
+  scale: string;
   targetTokens: string;
   threshold90: string;
   tokensSold: string;
@@ -42,6 +44,8 @@ export async function readContractLedger(cfg: MidnightConfig): Promise<LedgerSum
   if (!l) return null;
   return {
     price: s(l.price),
+    decimals: s(l.decimals ?? 0n),
+    scale: s(l.scale ?? 1n),
     targetTokens: s(l.targetTokens),
     threshold90: s(l.threshold90),
     tokensSold: s(l.tokensSold),
@@ -73,7 +77,9 @@ export function buildBrowserProviders(wallet: ConnectedWallet, cfg: MidnightConf
       const recipe = await facade.balanceFinalizedTransaction(
         bound,
         { shieldedSecretKeys: wr.zswapSecretKeys, dustSecretKey: wr.dustSecretKey },
-        { ttl: ttl ?? new Date(Date.now() + 60 * 60 * 1000) },
+        // Balance ALL token kinds (dust + shielded + UNSHIELDED) — the tokenswap deposit's
+        // receiveUnshielded needs the wallet's unshielded TOKENX input added + signed.
+        { ttl: ttl ?? new Date(Date.now() + 60 * 60 * 1000), tokenKindsToBalance: "all" },
       );
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const signed = await facade.signRecipe(recipe, (payload: any) => wr.unshieldedKeystore.signData(payload));

@@ -3,7 +3,8 @@
   "private": true,
   "workspaces": [
     "packages/*",
-    "packages/contracts-midnight/contract-preorder"
+    "packages/contracts-midnight/contract-preorder",
+    "packages/contracts-midnight/contract-tokenswap"
   ],
   "scripts": {
     "dev": "NODE_ENV=development bunx orchestrator start",

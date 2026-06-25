@@ -1,0 +1,92 @@
+// SPDX-License-Identifier: MIT
+pragma language_version >= 0.18.0;
+
+import CompactStandardLibrary;
+
+/**
+ * TokenSwap — one token issued in TWO forms sharing the same color
+ * (tokenType(tokenDomainSep, this)): UNSHIELDED (public UTXO) + SHIELDED (private ZSwap).
+ * Mints either form and SWAPS between them:
+ *   - unshield:        deposit a shielded coin   → receive freshly-minted unshielded (1 tx)
+ *   - shield (2-step): depositForShield (unshielded in + commitment) → claimShield (reveal
+ *                      secret → shielded out). Splitting lets the SHIELDED MINT (claimShield)
+ *                      go through the balancer with no unshielded input, while the unshielded
+ *                      deposit is isolated into its own minimal tx.
+ * (Spike/demo: swaps MINT the destination form and absorb the deposited source form;
+ *  a production wrapper would back 1:1 from a pool / burn instead.)
+ */
+
+export sealed ledger tokenDomainSep: Bytes<32>;  // color = tokenType(tokenDomainSep, this)
+export ledger nonceSeq: Uint<64>;                // monotonic source for fresh shielded-coin nonces
+export ledger shieldedMinted: Uint<128>;         // Σ shielded minted
+export ledger unshieldedMinted: Uint<128>;       // Σ unshielded minted
+export ledger shieldCount: Uint<64>;
+export ledger unshieldCount: Uint<64>;
+// SHIELD escrow: persistentHash(secret) → deposited amount, awaiting claimShield.
+export ledger pendingShield: Map<Bytes<32>, Uint<128>>;
+
+constructor(initTokenDomain: Bytes<32>) {
+  tokenDomainSep = disclose(initTokenDomain);
+  nonceSeq = 0;
+  shieldedMinted = 0;
+  unshieldedMinted = 0;
+  shieldCount = 0;
+  unshieldCount = 0;
+}
+
+// Mint + emit a shielded coin of our color to `recipientPk` (args already disclosed).
+circuit mintShieldedTo(amount: Uint<64>, recipientPk: Bytes<32>): [] {
+  const c = tokenType(tokenDomainSep, kernel.self());
+  const coin = ShieldedCoinInfo {
+    nonce: evolveNonce(nonceSeq as Uint<128>, c),
+    color: c,
+    value: amount as Uint<128>
+  };
+  kernel.mintShielded(tokenDomainSep, amount);
+  createZswapOutput(coin, left<ZswapCoinPublicKey, ContractAddress>(ZswapCoinPublicKey { bytes: recipientPk }));
+  nonceSeq = (nonceSeq + 1) as Uint<64>;
+  shieldedMinted = (shieldedMinted + (amount as Uint<128>)) as Uint<128>;
+}
+
+/** Faucet: mint `amount` SHIELDED tokens to `recipientPk`. */
+export circuit mintShielded(amount: Uint<64>, recipientPk: Bytes<32>): [] {
+  mintShieldedTo(disclose(amount), disclose(recipientPk));
+}
+
+/** Faucet: mint `amount` UNSHIELDED tokens to `recipient`. */
+export circuit mintUnshielded(amount: Uint<64>, recipient: UserAddress): [] {
+  mintUnshieldedToken(tokenDomainSep, disclose(amount), right<ContractAddress, UserAddress>(disclose(recipient)));
+  unshieldedMinted = (unshieldedMinted + (disclose(amount) as Uint<128>)) as Uint<128>;
+}
+
+/** The commitment a depositor stores: persistentHash(secret). Pure — the browser calls
+    this off-chain (pureCircuits) so its commitment matches what claimShield recomputes. */
+export circuit commitmentOf(secret: Bytes<32>): Bytes<32> {
+  return persistentHash<Bytes<32>>(secret);
+}
+
+/** SHIELD step 1 — deposit `amount` UNSHIELDED of our color; escrow it under `commitment`
+    (= commitmentOf(secret)). No shielded output here: this is a minimal unshielded-only tx. */
+export circuit depositForShield(commitment: Bytes<32>, amount: Uint<64>): [] {
+  receiveUnshielded(tokenType(tokenDomainSep, kernel.self()), disclose(amount) as Uint<128>);
+  pendingShield.insert(disclose(commitment), disclose(amount) as Uint<128>);
+  shieldCount = (shieldCount + 1) as Uint<64>;
+}
+
+/** SHIELD step 2 — reveal `secret`; mint the escrowed amount SHIELDED to `recipientPk` and
+    clear the commitment. NO unshielded input → goes through the balancer like a plain mint. */
+export circuit claimShield(secret: Bytes<32>, recipientPk: Bytes<32>): [] {
+  const c = persistentHash<Bytes<32>>(disclose(secret));
+  assert(pendingShield.member(c), "no matching shield deposit");
+  const amount = pendingShield.lookup(c);
+  pendingShield.remove(c);
+  mintShieldedTo(amount as Uint<64>, disclose(recipientPk));
+}
+
+/** UNSHIELD: take a SHIELDED `coin` of our color from the caller, give `amount` UNSHIELDED. */
+export circuit unshield(coin: ShieldedCoinInfo, amount: Uint<64>, recipient: UserAddress): [] {
+  receiveShielded(disclose(coin));
+  mintUnshieldedToken(tokenDomainSep, disclose(amount), right<ContractAddress, UserAddress>(disclose(recipient)));
+  unshieldedMinted = (unshieldedMinted + (disclose(amount) as Uint<128>)) as Uint<128>;
+  unshieldCount = (unshieldCount + 1) as Uint<64>;
+}

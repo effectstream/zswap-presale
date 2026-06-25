@@ -1,7 +1,6 @@
 import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import wasm from "vite-plugin-wasm";
-import topLevelAwait from "vite-plugin-top-level-await";
 import nodePolyfills from "vite-plugin-node-stdlib-browser";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -28,6 +27,11 @@ const proxy = {
 // <origin>/zkir/*, so serve those dirs (dev middleware) and emit them into the
 // build. Keeps the contract package as the single source of the artifacts.
 const MANAGED = resolve(__dirname, "../contracts-midnight/contract-preorder/src/managed");
+// The tokenswap (TOKENX faucet) contract ships its own ZK keys; its circuit names
+// (mintShielded/mintUnshielded/shield/unshield) don't collide with the presale's, so
+// both managed dirs are searched for a requested artifact.
+const MANAGED_TOKENSWAP = resolve(__dirname, "../contracts-midnight/contract-tokenswap/src/managed");
+const MANAGED_DIRS = [MANAGED, MANAGED_TOKENSWAP];
 const ZK_DIRS = ["keys", "zkir"] as const;
 const ZK_FILES = [
   "keys/cancel.prover", "keys/cancel.verifier",
@@ -36,7 +40,25 @@ const ZK_FILES = [
   "zkir/cancel.bzkir", "zkir/cancel.zkir",
   "zkir/exchange.bzkir", "zkir/exchange.zkir",
   "zkir/withdraw.bzkir", "zkir/withdraw.zkir",
+  "keys/mintShielded.prover", "keys/mintShielded.verifier",
+  "keys/mintUnshielded.prover", "keys/mintUnshielded.verifier",
+  "keys/depositForShield.prover", "keys/depositForShield.verifier",
+  "keys/claimShield.prover", "keys/claimShield.verifier",
+  "keys/unshield.prover", "keys/unshield.verifier",
+  "zkir/mintShielded.bzkir", "zkir/mintShielded.zkir",
+  "zkir/mintUnshielded.bzkir", "zkir/mintUnshielded.zkir",
+  "zkir/depositForShield.bzkir", "zkir/depositForShield.zkir",
+  "zkir/claimShield.bzkir", "zkir/claimShield.zkir",
+  "zkir/unshield.bzkir", "zkir/unshield.zkir",
 ];
+
+function findArtifact(url: string): string | null {
+  for (const dir of MANAGED_DIRS) {
+    const file = resolve(dir, `.${url}`);
+    if (existsSync(file)) return file;
+  }
+  return null;
+}
 
 function zkArtifacts(): Plugin {
   return {
@@ -45,8 +67,8 @@ function zkArtifacts(): Plugin {
       server.middlewares.use((req, res, next) => {
         const url = (req.url ?? "").split("?")[0];
         if (ZK_DIRS.some((d) => url.startsWith(`/${d}/`))) {
-          const file = resolve(MANAGED, `.${url}`);
-          if (existsSync(file)) {
+          const file = findArtifact(url);
+          if (file) {
             res.setHeader("Content-Type", "application/octet-stream");
             res.end(readFileSync(file));
             return;
@@ -63,9 +85,12 @@ function zkArtifacts(): Plugin {
     },
     generateBundle() {
       for (const rel of ZK_FILES) {
-        const file = resolve(MANAGED, rel);
-        if (existsSync(file)) {
-          this.emitFile({ type: "asset", fileName: rel, source: readFileSync(file) });
+        for (const dir of MANAGED_DIRS) {
+          const file = resolve(dir, rel);
+          if (existsSync(file)) {
+            this.emitFile({ type: "asset", fileName: rel, source: readFileSync(file) });
+            break;
+          }
         }
       }
     },
@@ -73,7 +98,12 @@ function zkArtifacts(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [wasm(), topLevelAwait(), react(), nodePolyfills(), zkArtifacts()],
+  // No vite-plugin-top-level-await: target is esnext (below), which supports top-level
+  // await natively — vite-plugin-wasm only needs the TLA plugin for non-esnext targets.
+  // Dropping it keeps the toolchain pure-bun (that plugin's esbuild loader uses Node's
+  // Module.prototype.require, which bun doesn't implement → "virtualModule.require is not
+  // a function" when vite runs under bun).
+  plugins: [wasm(), react(), nodePolyfills(), zkArtifacts()],
   resolve: {
     // Avoid duplicate typebox format registries (Midnight SDK validators).
     dedupe: ["@sinclair/typebox"],

@@ -49,6 +49,7 @@ import { validatePostedOffer, registerOfferNullifiers, checkOfferLiveness } from
 import { cancelAll } from "./cancel.ts";
 import { withdraw } from "./withdraw.ts";
 import { redeploy } from "./deploy.ts";
+import { tokenswapConfig, provisionDustForSeed } from "./tokenswap.ts";
 
 const PORT = Number(process.env.PORT ?? 3340);
 
@@ -140,11 +141,13 @@ app.post("/api/deploy", async (req, reply) => {
   const body = (req.body as any) ?? {};
   const price = body.price !== undefined ? BigInt(body.price) : undefined;
   const target = body.target !== undefined ? BigInt(body.target) : undefined;
+  // Optional base-unit threshold90 override (e.g. 0 = gate-free); defaults to 90% of N.
+  const threshold90 = body.threshold90 !== undefined ? BigInt(body.threshold90) : undefined;
   const nightReleased = typeof body.nightReleased === "boolean" ? body.nightReleased : undefined;
   const tokenName = typeof body.tokenName === "string" ? body.tokenName : undefined;
   try {
     const result = await serialize(async () => {
-      const r = await redeploy({ price, target, nightReleased, tokenName });
+      const r = await redeploy({ price, target, threshold90, nightReleased, tokenName });
       // warm the master + campaign cache for the new address
       await getMaster();
       await buildState(true);
@@ -153,6 +156,33 @@ app.post("/api/deploy", async (req, reply) => {
     send(reply, 200, result);
   } catch (e) {
     handleError(reply, e, "deploy");
+  }
+});
+
+// ────────────────────────────────────────────────────────────────────────────
+// GET /api/tokenswap/config — the TOKENX faucet/swap contract address + network.
+// Deploys the singleton on first hit. The four ops (mint/shield/unshield) are built
+// + proven in the browser wallet and submitted via the balancer (DUST paid for them).
+// ────────────────────────────────────────────────────────────────────────────
+app.get("/api/tokenswap/config", async (_req, reply) => {
+  try {
+    const cfg = await serialize(() => tokenswapConfig());
+    send(reply, 200, cfg);
+  } catch (e) {
+    handleError(reply, e, "tokenswap-config");
+  }
+});
+
+// POST /api/tokenswap/provision-dust {seed} — give the seed's wallet DUST so it can
+// SELF-SUBMIT the shield deposit (unshielded spend). Blocks through the dust bootstrap.
+app.post("/api/tokenswap/provision-dust", async (req, reply) => {
+  const seed = String((req.body as any)?.seed ?? "").trim();
+  if (!/^[0-9a-fA-F]{64}$/.test(seed)) return send(reply, 400, { error: "seed must be 64 hex chars" });
+  try {
+    const result = await serialize(() => provisionDustForSeed(seed));
+    send(reply, 200, result);
+  } catch (e) {
+    handleError(reply, e, "tokenswap-provision-dust");
   }
 });
 
@@ -203,7 +233,7 @@ app.post("/api/wallets/batch", async (req, reply) => {
     const created = await serialize(async () => {
       const campaign = await readOnChainCampaign(providers, store.contractAddress);
       if (!campaign) throw new Error("could not read on-chain campaign (is the contract deployed?)");
-      return createAndFundBuyers(count, minTickets, maxTickets, campaign.price);
+      return createAndFundBuyers(count, minTickets, maxTickets, campaign.price, campaign.scale);
     });
     send(reply, 200, {
       wallets: created.map((w) => ({ id: w.id, label: w.label, tokens: w.tokens, night: w.fundedNight })),
@@ -338,7 +368,7 @@ app.post("/api/offers", async (req, reply) => {
     const campaign = await readOnChainCampaign(providers, store.contractAddress);
     if (!campaign) throw new Error("could not read on-chain campaign");
     if (campaign.status !== 0) throw new Error(`sale status is ${campaign.status} (not open)`);
-    const night = campaign.price * tokens; // operator-authoritative (not trusted from the body)
+    const night = (campaign.price * tokens) / campaign.scale; // price is per full token; tokens are base units
     const provenTx = new Uint8Array(Buffer.from(provenHex, "hex"));
     // Validate (deserialize + price + deltas + wellFormed crypto), dedup the offer's
     // nullifiers (no double-POSTing the same coin), then chain liveness (the coin is
