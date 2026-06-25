@@ -49,17 +49,24 @@ export sealed ledger threshold90: Uint<64>;       // 90% of N (base units) — b
 export sealed ledger authSalt: Bytes<32>;         // public salt for the role-secret commitments
 export sealed ledger intermediaryAuth: Bytes<32>; // = persistentHash([authSalt, intermediary_secret])
 export sealed ledger ownerAuth: Bytes<32>;        // = persistentHash([authSalt, owner_secret])
-export sealed ledger nightMode: Uint<8>;          // 0 = locked (NIGHT frozen forever), 1 = released (owner withdraws after lock)
-export sealed ledger tokenName: Opaque<"string">; // human-readable TOKENX name (self-describing)
+export sealed ledger nightMode: Uint<8>;          // payment release: 0 = locked (frozen forever), 1 = released (owner withdraws after lock)
+export sealed ledger tokenName: Opaque<"string">;   // human-readable token NAME, e.g. "Gate Token" (self-describing)
+export sealed ledger tokenSymbol: Opaque<"string">; // short token SYMBOL / ticker, e.g. "GATE" (self-describing)
+// USDMx is the token the presale is PAID in (minted by the separate tokenswap contract).
+// Its color = tokenType(usdmxDomainSep, tokenswapAddr); both are set at deploy from the live
+// tokenswap address, so the presale reconstructs the color even though that address changes
+// per deployment. Sealed = immutable + publicly readable (buyers derive the color from it).
+export sealed ledger usdmxDomainSep: Bytes<32>;   // tokenswap token domain separator (0x08×32)
+export sealed ledger tokenswapAddr: Bytes<32>;    // tokenswap contract address (raw 32 bytes)
 
 // ── Running state (public, indexed by the sync node) ──
 export ledger status: Status;
 export ledger tokensSold: Uint<64>;        // Σ TOKENX dispensed, NET of cancels
-export ledger nightReceived: Uint<128>;    // NIGHT currently banked (== vault value); = N·price at lock
+export ledger nightReceived: Uint<128>;    // USDMx currently banked (== vault value); = N·price at lock
 export ledger exchangeCount: Uint<64>;     // number of exchange calls applied (monotonic)
 export ledger cancelCount: Uint<64>;       // number of cancels applied (monotonic)
 export ledger nonceSeq: Uint<64>;          // monotonic source for fresh-coin nonces (never decreases)
-export ledger nightVault: QualifiedShieldedCoinInfo;  // the banked NIGHT
+export ledger nightVault: QualifiedShieldedCoinInfo;  // the banked USDMx payment
 export ledger vaultInit: Boolean;
 
 constructor(
@@ -72,6 +79,9 @@ constructor(
   initAuthSalt: Bytes<32>,
   initNightMode: Uint<8>,
   initTokenName: Opaque<"string">,
+  initTokenSymbol: Opaque<"string">,
+  initUsdmxDomain: Bytes<32>,    // tokenswap token domain (0x08×32)
+  initTokenswapAddr: Bytes<32>,  // tokenswap contract address (raw 32 bytes)
 ) {
   tokenDomainSep = disclose(initTokenDomain);
   price = disclose(initPrice);
@@ -82,6 +92,9 @@ constructor(
   authSalt = disclose(initAuthSalt);
   nightMode = disclose(initNightMode);
   tokenName = disclose(initTokenName);
+  tokenSymbol = disclose(initTokenSymbol);
+  usdmxDomainSep = disclose(initUsdmxDomain);
+  tokenswapAddr = disclose(initTokenswapAddr);
   // Compute + store the role commitments from the deployer's witness secrets.
   intermediaryAuth = authHash(intermediary_secret());
   ownerAuth = authHash(owner_secret());
@@ -98,6 +111,13 @@ constructor(
  *  (it equals the public stored commitment); the secret itself is never disclosed. */
 circuit authHash(secret: Bytes<32>): Bytes<32> {
   return disclose(persistentHash<Vector<2, Bytes<32>>>([authSalt, secret]));
+}
+
+/** The USDMx payment color: tokenType(usdmxDomainSep, tokenswapAddr). The presale is paid in
+ *  this token (minted by the tokenswap contract). Reconstructed from the deploy-time tokenswap
+ *  address so it stays correct even though that address changes per deployment. */
+circuit usdmxColor(): Bytes<32> {
+  return tokenType(usdmxDomainSep, ContractAddress { bytes: tokenswapAddr });
 }
 
 /**
@@ -118,7 +138,7 @@ export circuit exchange(totalToken: Uint<64>, totalNight: Uint<64>): [] {
   // price · totalToken == totalNight · scale. Field math avoids the Uint<128> overflow check.
   assert(
     (price as Field) * (disclose(totalToken) as Field) == (disclose(totalNight) as Field) * (scale as Field),
-    "exchange: NIGHT paid != price * tokens"
+    "exchange: USDMx paid != price * tokens"
   );
   // Never oversell (sum fits Uint<128>; the cast silences the conservative overflow check).
   assert(
@@ -129,20 +149,21 @@ export circuit exchange(totalToken: Uint<64>, totalNight: Uint<64>): [] {
   // (1) Flat-mint the aggregate TOKENX — each buyer's self-addressed output consumes a share.
   kernel.mintShielded(tokenDomainSep, disclose(totalToken));
 
-  // (2) Receive the aggregate NIGHT into the vault.
-  const nightCoin = ShieldedCoinInfo {
-    nonce: evolveNonce(nonceSeq as Uint<128>, nativeToken()),
-    color: nativeToken(),
+  // (2) Receive the aggregate USDMx payment into the vault (color = the tokenswap token).
+  const payColor = usdmxColor();
+  const payCoin = ShieldedCoinInfo {
+    nonce: evolveNonce(nonceSeq as Uint<128>, payColor),
+    color: payColor,
     value: disclose(totalNight) as Uint<128>
   };
-  receiveShielded(nightCoin);
+  receiveShielded(payCoin);
   nonceSeq = (nonceSeq + 1) as Uint<64>;
   if (!vaultInit) {
-    nightVault.writeCoin(nightCoin, right<ZswapCoinPublicKey, ContractAddress>(kernel.self()));
+    nightVault.writeCoin(payCoin, right<ZswapCoinPublicKey, ContractAddress>(kernel.self()));
     vaultInit = true;
   } else {
     nightVault.writeCoin(
-      mergeCoinImmediate(nightVault, nightCoin),
+      mergeCoinImmediate(nightVault, payCoin),
       right<ZswapCoinPublicKey, ContractAddress>(kernel.self()));
   }
 
@@ -166,7 +187,7 @@ export circuit cancel(totalToken: Uint<64>, totalNight: Uint<64>, recipient: Byt
   assert(disclose(totalToken) <= tokensSold, "cancel: amount exceeds sold");
   assert(
     (price as Field) * (disclose(totalToken) as Field) == (disclose(totalNight) as Field) * (scale as Field),
-    "cancel: NIGHT refunded != price * tokens"
+    "cancel: USDMx refunded != price * tokens"
   );
 
   // (1) Absorb the returned TOKENX (the holder provides it as a ZSwap input; the contract receives it).
@@ -203,7 +224,7 @@ export circuit cancel(totalToken: Uint<64>, totalNight: Uint<64>, recipient: Byt
  * NIGHT stays frozen in the contract forever.
  */
 export circuit withdraw(recipient: Bytes<32>): [] {
-  assert(nightMode == 1, "withdraw: NIGHT is locked");
+  assert(nightMode == 1, "withdraw: USDMx is locked");
   assert(status == Status.locked, "withdraw: sale not locked yet");
   assert(authHash(owner_secret()) == ownerAuth, "withdraw: owner only");
 
