@@ -15,8 +15,11 @@ import { exit } from "@effectstream/utils/runtime";
 // target     = N: total TOKENX the sale issues
 // nightMode  = released (1, owner may withdraw after lock) | locked (0, frozen forever)
 // tokenDomain= 32-byte token domain separator; TOKENX color = tokenType(tokenDomain, <deployed address>).
-const PRICE = BigInt(process.env.PRESALE_PRICE ?? "10");
-const TARGET = BigInt(process.env.PRESALE_TARGET ?? "100");
+const PRICE = BigInt(process.env.PRESALE_PRICE ?? "10"); // NIGHT per FULL token
+const DECIMALS = BigInt(process.env.PRESALE_DECIMALS ?? "8");
+const SCALE = 10n ** DECIMALS; // base units per full token
+const TARGET_FULL = BigInt(process.env.PRESALE_TARGET ?? "100"); // supply in FULL tokens
+const TARGET = TARGET_FULL * SCALE; // N in BASE units
 const THRESHOLD90 = (TARGET * 90n) / 100n;
 const NIGHT_MODE = (process.env.PRESALE_NIGHT_MODE ?? "released").toLowerCase() === "locked" ? 0n : 1n;
 const tokenDomainHex = (process.env.PRESALE_TOKEN_DOMAIN ?? "08".repeat(32)).replace(/^0x/, "");
@@ -46,13 +49,15 @@ const config: DeployConfig = {
   privateStateId: "preorderPrivateState",
   initialPrivateState: { intermediarySecret, ownerSecret } as PreorderPrivateState,
   privateStateStoreName: "preorder-private-state",
-  // initialState(ctx, initTokenDomain, initPrice, initTarget, initThreshold90, initAuthSalt, initNightMode, initTokenName) — see contract index.d.ts.
-  deployArgs: [TOKEN_DOMAIN, PRICE, TARGET, THRESHOLD90, authSalt, NIGHT_MODE, TOKEN_NAME],
+  // initialState(ctx, initTokenDomain, initPrice, initDecimals, initScale, initTarget, initThreshold90, initAuthSalt, initNightMode, initTokenName) — see contract index.d.ts.
+  deployArgs: [TOKEN_DOMAIN, PRICE, DECIMALS, SCALE, TARGET, THRESHOLD90, authSalt, NIGHT_MODE, TOKEN_NAME],
 };
 
 console.log("Deploying ZSwapPresale:", {
-  price: PRICE.toString(),
-  target: TARGET.toString(),
+  price: PRICE.toString() + " NIGHT/full",
+  decimals: DECIMALS.toString(),
+  supplyFull: TARGET_FULL.toString(),
+  targetBase: TARGET.toString(),
   threshold90: THRESHOLD90.toString(),
   nightMode: NIGHT_MODE.toString(),
   tokenDomain: tokenDomainHex,

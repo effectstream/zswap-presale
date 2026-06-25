@@ -19,10 +19,10 @@ export async function campaignIndexedTest(_db: Client): Promise<void> {
           const row = (await res.json()) as any;
           if (row && row.contract_address) {
             console.log("[test] campaign:", row);
-            // Deploy defaults: price=10, target=100, status='open' (see deploy.ts).
+            // Deploy defaults: price=10/full, supply=100 full = 100·10^8 base units, status='open'.
             return (
               BigInt(row.price) === 10n &&
-              BigInt(row.target_tokens) === 100n &&
+              BigInt(row.target_tokens) === 100n * 100_000_000n &&
               row.status === "open"
             );
           }

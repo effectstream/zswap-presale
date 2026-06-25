@@ -408,13 +408,14 @@ export async function createAndFundBuyers(
   count: number,
   minTokens: number,
   maxTokens: number,
-  price: bigint,
+  price: bigint, // NIGHT per FULL token
+  scale: bigint, // base units per full token (10^decimals)
 ): Promise<WalletRecord[]> {
   const created = await createBuyers(count);
   const targets: FundTarget[] = created.map((rec) => {
-    const tokens = BigInt(minTokens + Math.floor(Math.random() * (maxTokens - minTokens + 1)));
-    rec.tokens = tokens;
-    return { rec, night: price * tokens };
+    const tickets = BigInt(minTokens + Math.floor(Math.random() * (maxTokens - minTokens + 1)));
+    rec.tokens = tickets * scale; // store the buyer's intended TOKENX in BASE units
+    return { rec, night: price * tickets }; // NIGHT to fund = price · full tokens
   });
   await fundBuyers(targets);
   return created;

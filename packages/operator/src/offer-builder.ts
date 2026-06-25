@@ -38,7 +38,8 @@ export async function buildOffers(walletIds?: string[]): Promise<BuiltOffer[]> {
   const providers = await getMasterProviders();
   const campaign = await readOnChainCampaign(providers, store.contractAddress);
   if (!campaign) throw new Error("could not read on-chain campaign");
-  const price = campaign.price;
+  const price = campaign.price; // NIGHT per FULL token
+  const scale = campaign.scale; // base units per full token
 
   let buyers: WalletRecord[] = store.buyers();
   if (walletIds && walletIds.length) {
@@ -59,7 +60,7 @@ export async function buildOffers(walletIds?: string[]): Promise<BuiltOffer[]> {
       emit("offer", `skipping ${rec.id} (no TOKENX target)`, { walletId: rec.id });
       continue;
     }
-    const night = price * tokens;
+    const night = (price * tokens) / scale; // tokens are base units; price is per full token
 
     // Confirm the buyer is synced; build ONLY if it already holds the exact NIGHT
     // coin exchange will spend. Buyers still being funded (the batch funds wallets

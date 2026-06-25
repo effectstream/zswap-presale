@@ -20,8 +20,8 @@ import CompactStandardLibrary;
  * **locks** — no more exchanges or cancels.
  *
  * NIGHT destination is fixed at deploy via `nightMode`:
- *   - 0 = locked (pump.fun): NIGHT is frozen in the vault forever (`withdraw` reverts).
- *   - 1 = released (presale): after lock, the `owner` may `withdraw` the vault.
+ *   - 0 = locked: NIGHT is frozen in the vault forever (`withdraw` reverts).
+ *   - 1 = released: after lock, the `owner` may `withdraw` the vault.
  *
  * ── Authentication (NOT ownPublicKey) ──
  * `ownPublicKey()` is an UNCONSTRAINED witness — a prover can inject any value, so it cannot gate
@@ -39,16 +39,18 @@ export enum Status { open, locked }
 witness intermediary_secret(): Bytes<32>;
 witness owner_secret(): Bytes<32>;
 
-// ── Sale configuration (set once at deploy) ──
-export ledger tokenDomainSep: Bytes<32>;   // TOKENX color = tokenType(tokenDomainSep, this)
-export ledger price: Uint<64>;             // NIGHT per 1 TOKENX
-export ledger targetTokens: Uint<64>;      // N — total TOKENX the sale issues
-export ledger threshold90: Uint<64>;       // 90% of N — below this only the intermediary may exchange
-export ledger authSalt: Bytes<32>;         // public salt for the role-secret commitments
-export ledger intermediaryAuth: Bytes<32>; // = persistentHash([authSalt, intermediary_secret])
-export ledger ownerAuth: Bytes<32>;        // = persistentHash([authSalt, owner_secret])
-export ledger nightMode: Uint<8>;          // 0 = locked (pump.fun), 1 = released (presale)
-export ledger tokenName: Opaque<"string">; // human-readable TOKENX name (self-describing)
+// ── Sale configuration (set once at deploy; `sealed` = immutable after the constructor) ──
+export sealed ledger tokenDomainSep: Bytes<32>;   // TOKENX color = tokenType(tokenDomainSep, this)
+export sealed ledger price: Uint<64>;             // NIGHT per 1 FULL TOKENX (whole token; on-chain amounts are base units)
+export sealed ledger decimals: Uint<8>;           // TOKENX decimals; 1 full token = 10^decimals base units
+export sealed ledger scale: Uint<128>;            // = 10^decimals (relates the full-token price to base-unit amounts)
+export sealed ledger targetTokens: Uint<64>;      // N — total TOKENX the sale issues, in BASE units (full · 10^decimals)
+export sealed ledger threshold90: Uint<64>;       // 90% of N (base units) — below this only the intermediary may exchange
+export sealed ledger authSalt: Bytes<32>;         // public salt for the role-secret commitments
+export sealed ledger intermediaryAuth: Bytes<32>; // = persistentHash([authSalt, intermediary_secret])
+export sealed ledger ownerAuth: Bytes<32>;        // = persistentHash([authSalt, owner_secret])
+export sealed ledger nightMode: Uint<8>;          // 0 = locked (NIGHT frozen forever), 1 = released (owner withdraws after lock)
+export sealed ledger tokenName: Opaque<"string">; // human-readable TOKENX name (self-describing)
 
 // ── Running state (public, indexed by the sync node) ──
 export ledger status: Status;
@@ -63,6 +65,8 @@ export ledger vaultInit: Boolean;
 constructor(
   initTokenDomain: Bytes<32>,
   initPrice: Uint<64>,
+  initDecimals: Uint<8>,
+  initScale: Uint<128>,
   initTarget: Uint<64>,
   initThreshold90: Uint<64>,
   initAuthSalt: Bytes<32>,
@@ -71,6 +75,8 @@ constructor(
 ) {
   tokenDomainSep = disclose(initTokenDomain);
   price = disclose(initPrice);
+  decimals = disclose(initDecimals);
+  scale = disclose(initScale);
   targetTokens = disclose(initTarget);
   threshold90 = disclose(initThreshold90);
   authSalt = disclose(initAuthSalt);
@@ -108,10 +114,11 @@ export circuit exchange(totalToken: Uint<64>, totalNight: Uint<64>): [] {
     assert(authHash(intermediary_secret()) == intermediaryAuth, "exchange: intermediary only before 90%");
   }
 
-  // Price: NIGHT in must equal price · TOKENX out. Field math avoids the Uint<128> overflow check.
+  // Price is per FULL token; amounts are base units (full · scale), so the invariant is
+  // price · totalToken == totalNight · scale. Field math avoids the Uint<128> overflow check.
   assert(
-    (disclose(totalNight) as Field) == (price as Field) * (disclose(totalToken) as Field),
-    "exchange: NIGHT paid != price * TOKENX"
+    (price as Field) * (disclose(totalToken) as Field) == (disclose(totalNight) as Field) * (scale as Field),
+    "exchange: NIGHT paid != price * tokens"
   );
   // Never oversell (sum fits Uint<128>; the cast silences the conservative overflow check).
   assert(
@@ -158,8 +165,8 @@ export circuit cancel(totalToken: Uint<64>, totalNight: Uint<64>, recipient: Byt
   assert(status == Status.open, "cancel: sale is locked");
   assert(disclose(totalToken) <= tokensSold, "cancel: amount exceeds sold");
   assert(
-    (disclose(totalNight) as Field) == (price as Field) * (disclose(totalToken) as Field),
-    "cancel: NIGHT refunded != price * TOKENX"
+    (price as Field) * (disclose(totalToken) as Field) == (disclose(totalNight) as Field) * (scale as Field),
+    "cancel: NIGHT refunded != price * tokens"
   );
 
   // (1) Absorb the returned TOKENX (the holder provides it as a ZSwap input; the contract receives it).
@@ -192,11 +199,11 @@ export circuit cancel(totalToken: Uint<64>, totalNight: Uint<64>, recipient: Byt
 
 /**
  * Withdraw: in released (presale) mode, once the sale is locked, the owner (proving knowledge of the
- * owner secret) drains the NIGHT vault to `recipient`. In locked (pump.fun) mode this reverts — the
+ * owner secret) drains the NIGHT vault to `recipient`. In locked mode this reverts — the
  * NIGHT stays frozen in the contract forever.
  */
 export circuit withdraw(recipient: Bytes<32>): [] {
-  assert(nightMode == 1, "withdraw: NIGHT is locked (pump.fun mode)");
+  assert(nightMode == 1, "withdraw: NIGHT is locked");
   assert(status == Status.locked, "withdraw: sale not locked yet");
   assert(authHash(owner_secret()) == ownerAuth, "withdraw: owner only");
 
