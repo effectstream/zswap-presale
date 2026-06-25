@@ -15,6 +15,7 @@ export interface IUpsertCampaignParams {
   target_tokens: NumberOrString;
   threshold90: NumberOrString;
   token_name: string;
+  token_symbol: string;
   tokens_sold: NumberOrString;
   updated_height: NumberOrString;
   vault_value: NumberOrString;
@@ -31,7 +32,7 @@ export interface IUpsertCampaignQuery {
   result: IUpsertCampaignResult;
 }
 
-const upsertCampaignIR: any = {"usedParamSet":{"contract_address":true,"price":true,"target_tokens":true,"threshold90":true,"status":true,"night_mode":true,"tokens_sold":true,"night_received":true,"exchange_count":true,"cancel_count":true,"vault_value":true,"token_name":true,"updated_height":true},"params":[{"name":"contract_address","required":true,"transform":{"type":"scalar"},"locs":[{"a":234,"b":251}]},{"name":"price","required":true,"transform":{"type":"scalar"},"locs":[{"a":254,"b":260}]},{"name":"target_tokens","required":true,"transform":{"type":"scalar"},"locs":[{"a":263,"b":277}]},{"name":"threshold90","required":true,"transform":{"type":"scalar"},"locs":[{"a":280,"b":292}]},{"name":"status","required":true,"transform":{"type":"scalar"},"locs":[{"a":295,"b":302}]},{"name":"night_mode","required":true,"transform":{"type":"scalar"},"locs":[{"a":305,"b":316}]},{"name":"tokens_sold","required":true,"transform":{"type":"scalar"},"locs":[{"a":323,"b":335}]},{"name":"night_received","required":true,"transform":{"type":"scalar"},"locs":[{"a":338,"b":353}]},{"name":"exchange_count","required":true,"transform":{"type":"scalar"},"locs":[{"a":356,"b":371}]},{"name":"cancel_count","required":true,"transform":{"type":"scalar"},"locs":[{"a":374,"b":387}]},{"name":"vault_value","required":true,"transform":{"type":"scalar"},"locs":[{"a":390,"b":402}]},{"name":"token_name","required":true,"transform":{"type":"scalar"},"locs":[{"a":409,"b":420}]},{"name":"updated_height","required":true,"transform":{"type":"scalar"},"locs":[{"a":423,"b":438}]}],"statement":"INSERT INTO campaign (\n    contract_address, price, target_tokens, threshold90, status, night_mode,\n    tokens_sold, night_received, exchange_count, cancel_count, vault_value,\n    token_name, updated_height, updated_at\n) VALUES (\n    :contract_address!, :price!, :target_tokens!, :threshold90!, :status!, :night_mode!,\n    :tokens_sold!, :night_received!, :exchange_count!, :cancel_count!, :vault_value!,\n    :token_name!, :updated_height!, NOW()\n)\nON CONFLICT (contract_address) DO UPDATE SET\n    price          = EXCLUDED.price,\n    target_tokens  = EXCLUDED.target_tokens,\n    threshold90    = EXCLUDED.threshold90,\n    status         = EXCLUDED.status,\n    night_mode     = EXCLUDED.night_mode,\n    tokens_sold    = EXCLUDED.tokens_sold,\n    night_received = EXCLUDED.night_received,\n    exchange_count = EXCLUDED.exchange_count,\n    cancel_count   = EXCLUDED.cancel_count,\n    vault_value    = EXCLUDED.vault_value,\n    token_name     = EXCLUDED.token_name,\n    updated_height = EXCLUDED.updated_height,\n    updated_at     = NOW()\nRETURNING contract_address"};
+const upsertCampaignIR: any = {"usedParamSet":{"contract_address":true,"price":true,"target_tokens":true,"threshold90":true,"status":true,"night_mode":true,"tokens_sold":true,"night_received":true,"exchange_count":true,"cancel_count":true,"vault_value":true,"token_name":true,"token_symbol":true,"updated_height":true},"params":[{"name":"contract_address","required":true,"transform":{"type":"scalar"},"locs":[{"a":248,"b":265}]},{"name":"price","required":true,"transform":{"type":"scalar"},"locs":[{"a":268,"b":274}]},{"name":"target_tokens","required":true,"transform":{"type":"scalar"},"locs":[{"a":277,"b":291}]},{"name":"threshold90","required":true,"transform":{"type":"scalar"},"locs":[{"a":294,"b":306}]},{"name":"status","required":true,"transform":{"type":"scalar"},"locs":[{"a":309,"b":316}]},{"name":"night_mode","required":true,"transform":{"type":"scalar"},"locs":[{"a":319,"b":330}]},{"name":"tokens_sold","required":true,"transform":{"type":"scalar"},"locs":[{"a":337,"b":349}]},{"name":"night_received","required":true,"transform":{"type":"scalar"},"locs":[{"a":352,"b":367}]},{"name":"exchange_count","required":true,"transform":{"type":"scalar"},"locs":[{"a":370,"b":385}]},{"name":"cancel_count","required":true,"transform":{"type":"scalar"},"locs":[{"a":388,"b":401}]},{"name":"vault_value","required":true,"transform":{"type":"scalar"},"locs":[{"a":404,"b":416}]},{"name":"token_name","required":true,"transform":{"type":"scalar"},"locs":[{"a":423,"b":434}]},{"name":"token_symbol","required":true,"transform":{"type":"scalar"},"locs":[{"a":437,"b":450}]},{"name":"updated_height","required":true,"transform":{"type":"scalar"},"locs":[{"a":453,"b":468}]}],"statement":"INSERT INTO campaign (\n    contract_address, price, target_tokens, threshold90, status, night_mode,\n    tokens_sold, night_received, exchange_count, cancel_count, vault_value,\n    token_name, token_symbol, updated_height, updated_at\n) VALUES (\n    :contract_address!, :price!, :target_tokens!, :threshold90!, :status!, :night_mode!,\n    :tokens_sold!, :night_received!, :exchange_count!, :cancel_count!, :vault_value!,\n    :token_name!, :token_symbol!, :updated_height!, NOW()\n)\nON CONFLICT (contract_address) DO UPDATE SET\n    price          = EXCLUDED.price,\n    target_tokens  = EXCLUDED.target_tokens,\n    threshold90    = EXCLUDED.threshold90,\n    status         = EXCLUDED.status,\n    night_mode     = EXCLUDED.night_mode,\n    tokens_sold    = EXCLUDED.tokens_sold,\n    night_received = EXCLUDED.night_received,\n    exchange_count = EXCLUDED.exchange_count,\n    cancel_count   = EXCLUDED.cancel_count,\n    vault_value    = EXCLUDED.vault_value,\n    token_name     = EXCLUDED.token_name,\n    token_symbol   = EXCLUDED.token_symbol,\n    updated_height = EXCLUDED.updated_height,\n    updated_at     = NOW()\nRETURNING contract_address"};
 
 /**
  * Query generated from SQL:
@@ -39,11 +40,11 @@ const upsertCampaignIR: any = {"usedParamSet":{"contract_address":true,"price":t
  * INSERT INTO campaign (
  *     contract_address, price, target_tokens, threshold90, status, night_mode,
  *     tokens_sold, night_received, exchange_count, cancel_count, vault_value,
- *     token_name, updated_height, updated_at
+ *     token_name, token_symbol, updated_height, updated_at
  * ) VALUES (
  *     :contract_address!, :price!, :target_tokens!, :threshold90!, :status!, :night_mode!,
  *     :tokens_sold!, :night_received!, :exchange_count!, :cancel_count!, :vault_value!,
- *     :token_name!, :updated_height!, NOW()
+ *     :token_name!, :token_symbol!, :updated_height!, NOW()
  * )
  * ON CONFLICT (contract_address) DO UPDATE SET
  *     price          = EXCLUDED.price,
@@ -112,7 +113,9 @@ export type IGetCampaignsParams = void;
 export interface IGetCampaignsResult {
   cancel_count: string;
   contract_address: string;
+  deployer: string | null;
   exchange_count: string;
+  label: string | null;
   night_mode: number;
   night_received: string;
   price: string;
@@ -132,7 +135,7 @@ export interface IGetCampaignsQuery {
   result: IGetCampaignsResult;
 }
 
-const getCampaignsIR: any = {"usedParamSet":{},"params":[],"statement":"SELECT * FROM campaign ORDER BY updated_at DESC"};
+const getCampaignsIR: any = {"usedParamSet":{},"params":[],"statement":"SELECT c.*, t.deployer, t.label\nFROM campaign c\nLEFT JOIN tracked_contracts t ON t.contract_address = c.contract_address\nORDER BY c.updated_at DESC"};
 
 /**
  * Query generated from SQL:
@@ -225,6 +228,7 @@ export const getExchanges = new PreparedQuery<IGetExchangesParams,IGetExchangesR
 export interface IInsertTrackedContractParams {
   contract_address: string;
   label: string;
+  deployer: string;
 }
 
 /** 'InsertTrackedContract' return type */
@@ -238,7 +242,7 @@ export interface IInsertTrackedContractQuery {
   result: IInsertTrackedContractResult;
 }
 
-const insertTrackedContractIR: any = {"usedParamSet":{"contract_address":true,"label":true},"params":[{"name":"contract_address","required":true,"transform":{"type":"scalar"},"locs":[{"a":64,"b":81}]},{"name":"label","required":true,"transform":{"type":"scalar"},"locs":[{"a":84,"b":90}]}],"statement":"INSERT INTO tracked_contracts (contract_address, label)\nVALUES (:contract_address!, :label!)\nON CONFLICT (contract_address) DO UPDATE SET label = EXCLUDED.label\nRETURNING contract_address"};
+const insertTrackedContractIR: any = {"usedParamSet":{"contract_address":true,"label":true,"deployer":true},"params":[{"name":"contract_address","required":true,"transform":{"type":"scalar"},"locs":[{"a":74,"b":91}]},{"name":"label","required":true,"transform":{"type":"scalar"},"locs":[{"a":94,"b":100}]},{"name":"deployer","required":true,"transform":{"type":"scalar"},"locs":[{"a":103,"b":112}]}],"statement":"INSERT INTO tracked_contracts (contract_address, label, deployer)\nVALUES (:contract_address!, :label!, :deployer!)\nON CONFLICT (contract_address) DO UPDATE SET\n    label = EXCLUDED.label,\n    deployer = COALESCE(NULLIF(EXCLUDED.deployer, ''), tracked_contracts.deployer)\nRETURNING contract_address"};
 
 /**
  * Query generated from SQL:

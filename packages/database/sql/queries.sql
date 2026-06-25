@@ -2,11 +2,11 @@
 INSERT INTO campaign (
     contract_address, price, target_tokens, threshold90, status, night_mode,
     tokens_sold, night_received, exchange_count, cancel_count, vault_value,
-    token_name, updated_height, updated_at
+    token_name, token_symbol, updated_height, updated_at
 ) VALUES (
     :contract_address!, :price!, :target_tokens!, :threshold90!, :status!, :night_mode!,
     :tokens_sold!, :night_received!, :exchange_count!, :cancel_count!, :vault_value!,
-    :token_name!, :updated_height!, NOW()
+    :token_name!, :token_symbol!, :updated_height!, NOW()
 )
 ON CONFLICT (contract_address) DO UPDATE SET
     price          = EXCLUDED.price,
@@ -20,6 +20,7 @@ ON CONFLICT (contract_address) DO UPDATE SET
     cancel_count   = EXCLUDED.cancel_count,
     vault_value    = EXCLUDED.vault_value,
     token_name     = EXCLUDED.token_name,
+    token_symbol   = EXCLUDED.token_symbol,
     updated_height = EXCLUDED.updated_height,
     updated_at     = NOW()
 RETURNING contract_address;
@@ -28,7 +29,10 @@ RETURNING contract_address;
 SELECT * FROM campaign WHERE contract_address = :contract_address!;
 
 /* @name GetCampaigns */
-SELECT * FROM campaign ORDER BY updated_at DESC;
+SELECT c.*, t.deployer, t.label
+FROM campaign c
+LEFT JOIN tracked_contracts t ON t.contract_address = c.contract_address
+ORDER BY c.updated_at DESC;
 
 /* @name InsertExchangeSnapshot */
 INSERT INTO exchange_snapshot (
@@ -47,9 +51,11 @@ LIMIT :limit!
 OFFSET :offset!;
 
 /* @name InsertTrackedContract */
-INSERT INTO tracked_contracts (contract_address, label)
-VALUES (:contract_address!, :label!)
-ON CONFLICT (contract_address) DO UPDATE SET label = EXCLUDED.label
+INSERT INTO tracked_contracts (contract_address, label, deployer)
+VALUES (:contract_address!, :label!, :deployer!)
+ON CONFLICT (contract_address) DO UPDATE SET
+    label = EXCLUDED.label,
+    deployer = COALESCE(NULLIF(EXCLUDED.deployer, ''), tracked_contracts.deployer)
 RETURNING contract_address;
 
 /* @name GetTrackedContracts */
