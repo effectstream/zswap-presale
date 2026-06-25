@@ -22,7 +22,6 @@ import {
   BATCH_LIMIT,
   PRIVATE_STATE_ID,
   SEGMENT,
-  NIGHT_COLOR,
   tokenXColor,
   createShieldedCoinInfo,
   findExactCoin,
@@ -213,6 +212,8 @@ async function exchangeOneBatch(
   // UNPROVEN and fold them into the exchange call's GUARANTEED offer — they're proved
   // together with the call below. POSTed real-buyer offers (o.provenTx) carry their OWN
   // proof (the buyer proved their own spend client-side); they merge AFTER proving.
+  // Buyers pay in shielded USDMx (minted by the tokenswap contract), not NIGHT.
+  const USDMX_COLOR = tokenXColor(store.tokenswapAddress);
   const postedProvenTxs: Uint8Array[] = [];
   for (const o of batch) {
     if (o.provenTx) {
@@ -223,10 +224,10 @@ async function exchangeOneBatch(
     if (!rec) throw new Error(`unknown wallet ${o.walletId}`);
     const w = rec.handle.result.wallet;
     await waitForShieldedSync(w);
-    // Buyer NIGHT input: spend the exact price·tokens coin.
-    const { localState, coin } = await findExactCoin(w, NIGHT_COLOR, o.night);
-    const [, nightInput] = localState.spend(rec.handle.result.zswapSecretKeys, coin, SEGMENT);
-    const nightInputOffer: UnprovenOffer = ZswapOffer.fromInput(nightInput, NIGHT_COLOR, o.night);
+    // Buyer USDMx input: spend the exact price·tokens coin.
+    const { localState, coin } = await findExactCoin(w, USDMX_COLOR, o.night);
+    const [, payInput] = localState.spend(rec.handle.result.zswapSecretKeys, coin, SEGMENT);
+    const payInputOffer: UnprovenOffer = ZswapOffer.fromInput(payInput, USDMX_COLOR, o.night);
     // Buyer TOKENX output: self-addressed coin worth their tokens, in segment 0.
     const wantCoin = createShieldedCoinInfo(TOKENX_COLOR, o.tokens);
     const tokenOutput = ZswapOutput.new(
@@ -236,7 +237,7 @@ async function exchangeOneBatch(
       rec.handle.encryptionPublicKey,
     );
     const tokenOutputOffer: UnprovenOffer = ZswapOffer.fromOutput(tokenOutput, TOKENX_COLOR, o.tokens);
-    const buyerLegs: UnprovenOffer = nightInputOffer.merge(tokenOutputOffer);
+    const buyerLegs: UnprovenOffer = payInputOffer.merge(tokenOutputOffer);
     exchangeUnproven.guaranteedOffer = exchangeUnproven.guaranteedOffer
       ? exchangeUnproven.guaranteedOffer.merge(buyerLegs)
       : buyerLegs;
@@ -252,9 +253,9 @@ async function exchangeOneBatch(
 
   // ── Pre-flight: NIGHT and TOKENX must BOTH net to 0 in segment 0 (H1) ──
   // Checked on the MERGED tx so it covers both SIM legs and POSTed proven offers.
-  const seg = checkImbalances(merged, SEGMENT, NIGHT_COLOR, TOKENX_COLOR);
-  emit("exchange", `imbalances(seg 0): NIGHT=${seg.a}, TOKENX=${seg.b}`);
-  if (seg.a !== 0n) throw new Error(`NIGHT does not net to 0 in segment 0 (got ${seg.a})`);
+  const seg = checkImbalances(merged, SEGMENT, USDMX_COLOR, TOKENX_COLOR);
+  emit("exchange", `imbalances(seg 0): USDMx=${seg.a}, TOKENX=${seg.b}`);
+  if (seg.a !== 0n) throw new Error(`USDMx does not net to 0 in segment 0 (got ${seg.a})`);
   if (seg.b !== 0n) throw new Error(`TOKENX does not net to 0 in segment 0 (got ${seg.b})`);
 
   // ── Forward to the balancing batcher (it pays DUST + submits) ──

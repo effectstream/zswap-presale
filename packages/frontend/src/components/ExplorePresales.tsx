@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import { usePresaleClient } from "../client/context";
+import { useWallet } from "../client/WalletContext";
 import type { TrackedCampaign } from "../client/syncApi";
 import { useBuyer, type UseBuyer } from "../hooks/useBuyer";
 import type { HarnessState } from "../types";
-import { OperatorTools } from "./BuyPanel";
 import { Icon } from "./icons";
 import { ChainDetails, WithdrawControl } from "./PresaleCard";
-import { Advanced, Coin, fmt, Mono, Progress, shortHash, StatusBadge, tokenMeta } from "./primitives";
+import { Coin, fmt, Modal, Mono, Progress, shortHash, StatusBadge, Tip, tokenMeta } from "./primitives";
 
 const POLL_MS = 5000;
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -23,14 +23,22 @@ const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 export function ExplorePresales({
   globalState,
   refreshGlobal,
+  selectAddress,
 }: {
   globalState: HarnessState | null;
   refreshGlobal: () => void;
+  /** When set (e.g. "View" from My Presales), select this presale's detail. */
+  selectAddress?: string | null;
 }) {
   const client = usePresaleClient();
   const [campaigns, setCampaigns] = useState<TrackedCampaign[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const [listErr, setListErr] = useState<string | null>(null);
+
+  // Honor an external selection request (cross-tab "View" link).
+  useEffect(() => {
+    if (selectAddress) setSelected(selectAddress);
+  }, [selectAddress]);
 
   // Poll the registry so newly-deployed contracts (auto-tracked on deploy) appear.
   useEffect(() => {
@@ -193,12 +201,17 @@ function PresaleDetail({
   const sold = campaign.tokensSold;
   const remaining = Math.max(0, target - sold);
   const locked = campaign.status === 1;
+  // 100% raised: the full supply has sold (all USDMx is in). Stamp the card SOLD-OUT and
+  // drop the commit form — there's nothing left to buy.
+  const soldOut = target > 0 && sold >= target;
   // Buyers self-serve their own exchange in the browser when the sale is gate-free
   // (threshold 0) or already past 90%. Pre-90% gated sales settle via the operator
   // batch (the intermediary holds the secret), so the buyer can't transact directly.
   const buyable = campaign.threshold90 === 0 || sold >= campaign.threshold90;
 
   const [qty, setQty] = useState("");
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const wallet = useWallet();
   const n = Math.floor(parseFloat(qty.replace(/,/g, "")) || 0);
   const cost = n * price;
   const tooMany = n > remaining;
@@ -212,14 +225,41 @@ function PresaleDetail({
     setQty("");
   }
 
-  const buyLabel = locked
-    ? "Sale locked"
-    : !buyable
-      ? "Commit · settles at 90%"
-      : "Buy · shielded ZSwap";
+  // The primary CTA stays active. With no wallet connected, clicking opens the wallet
+  // connect menu (the buyer connects first); once connected it builds + submits the
+  // commit/buy. We only block re-entry while a submit is already in flight.
+  function onCommit() {
+    if (wallet.status !== "connected") {
+      wallet.setConnectPromptOpen(true);
+      return;
+    }
+    void submit();
+  }
+
+  const buttonContent = buyer.busy ? (
+    <>
+      <Icon.shield /> Working…
+    </>
+  ) : locked ? (
+    <>
+      <Icon.shield /> Sale locked
+    </>
+  ) : buyable ? (
+    <>
+      <Icon.shield /> Buy · shielded ZSwap
+    </>
+  ) : (
+    <span className="commitbtn">
+      <span className="commitbtn__main">
+        <Icon.shield /> Commit
+      </span>
+      <span className="commitbtn__sub">Your funds will not be locked now</span>
+    </span>
+  );
 
   return (
-    <section className="zs-card pcard">
+    <section className={`zs-card pcard${soldOut ? " pcard--soldout" : ""}`}>
+      {soldOut ? <div className="soldout-ribbon">Sold-out</div> : null}
       <div className="pcard__head">
         <Coin meta={meta} size="lg" />
         <div style={{ flex: 1, minWidth: 0 }}>
@@ -230,21 +270,31 @@ function PresaleDetail({
             <Mono title={campaign.contractAddress}>{shortHash(campaign.contractAddress, 10, 6)}</Mono>
           </span>
         </div>
-        <StatusBadge status={campaign.status} />
+        {/* The SOLD-OUT ribbon occupies the top-right corner and already conveys the locked
+            state, so drop the (now redundant) status badge to avoid overlapping it. */}
+        {soldOut ? null : <StatusBadge status={campaign.status} />}
       </div>
 
       <p className="pcard__desc">
-        A fixed-price, shielded {meta.name} sale on Midnight. {fmt(price)} NIGHT per {meta.ticker};{" "}
+        A fixed-price, shielded {meta.name} sale on Midnight. {fmt(price)} USDMx per {meta.ticker};{" "}
         {released
-          ? "banked NIGHT is owner-withdrawable once the sale locks (presale)."
-          : "banked NIGHT stays locked in the contract forever (pump.fun)."}
+          ? "the banked USDMx is released to the owner once the sale reaches 100%."
+          : "the banked USDMx stays locked in the contract forever."}
       </p>
 
       <div className="statgrid">
-        <Stat k="Token price" v={`${fmt(price)} NIGHT`} />
+        <Stat k="Token price" v={`${fmt(price)} USDMx`} />
         <Stat k="Total supply" v={`${fmt(target)} ${meta.ticker}`} />
-        <Stat k="Raised" v={`${fmt(campaign.nightReceived)} / ${fmt(target * price)} NIGHT`} />
-        <Stat k="Mode" v={released ? "Presale" : "pump.fun"} />
+        <Stat k="Raised" v={`${fmt(campaign.nightReceived)} / ${fmt(target * price)} USDMx`} />
+        <Stat
+          k="Mode"
+          v={released ? "Unlocked" : "Locked"}
+          hint={
+            released
+              ? "Unlocked: the owner can withdraw the raised USDMx once the sale reaches 100%."
+              : "Locked: the raised USDMx stays in the contract forever — it can never be withdrawn."
+          }
+        />
       </div>
 
       <Progress
@@ -271,9 +321,15 @@ function PresaleDetail({
       ) : null}
 
       {/* ── prepurchase (merged into the detail panel) ── */}
+      {soldOut ? (
+        <div className="soldout-note">
+          This presale is <b>sold out</b> — all {fmt(target)} {meta.ticker} have been sold
+          ({fmt(target * price)} USDMx raised).
+        </div>
+      ) : (
       <div className="pcard__buy">
         <div className="buy__top">
-          <div className="zs-field-label">Buy tickets</div>
+          <div className="zs-field-label">Commit</div>
           <button type="button" className="buy__max" onClick={() => setQty(String(remaining))} title="Tickets still available">
             MAX · {fmt(remaining)}
           </button>
@@ -296,7 +352,7 @@ function PresaleDetail({
 
         <div className="buy__meta">
           <span className="buy__cost">
-            Cost · <b className={`zs-num${tooMany ? " is-bad" : ""}`}>{fmt(cost)} NIGHT</b>
+            Cost · <b className={`zs-num${tooMany ? " is-bad" : ""}`}>{fmt(cost)} USDMx</b>
           </span>
           <span className="zs-num" style={{ color: "var(--ink-3)" }}>
             {fmt(remaining)} of {fmt(target)} left
@@ -311,12 +367,12 @@ function PresaleDetail({
 
         <button
           type="button"
-          className={`zs-btn zs-btn--block${canAct ? " zs-btn--primary" : ""}`}
+          className="zs-btn zs-btn--block zs-btn--primary"
           style={{ marginTop: 12 }}
-          onClick={() => void submit()}
-          disabled={!canAct}
+          onClick={onCommit}
+          disabled={buyer.busy}
         >
-          <Icon.shield /> {buyer.busy ? "Working…" : buyLabel}
+          {buttonContent}
         </button>
 
         {buyer.error ? <div className="buy__err" style={{ textAlign: "center" }}>{buyer.error}</div> : null}
@@ -328,27 +384,33 @@ function PresaleDetail({
 
         <div className="buy__note">
           {!buyable
-            ? `Pre-90%: your NIGHT→${meta.ticker} offer is built + proved in your browser and committed to the operator — it settles automatically once the sale reaches 90% (the operator holds the intermediary secret; you never do).`
-            : `Your NIGHT→${meta.ticker} ZSwap is built, proved and submitted in your browser — it executes immediately.`}
+            ? `Pre-90%: your USDMx→${meta.ticker} offer is built + proved in your browser and committed to the operator — it settles automatically once the sale reaches 90% (the operator holds the intermediary secret; you never do).`
+            : `Your USDMx→${meta.ticker} ZSwap is built, proved and submitted in your browser — it executes immediately.`}
         </div>
       </div>
+      )}
 
-      {/* Raw chain details for everyone; the owner withdrawal only for the active sale. */}
-      <Advanced label="Sale settings" hint={isActive ? "operator" : "details"}>
+      {/* Raw chain details + (for the active sale) the owner withdrawal, opened on demand
+          in a popup so they overlay the page as "details" instead of expanding the card. */}
+      <div className="adv">
+        <button type="button" className="adv__summary" onClick={() => setSettingsOpen(true)}>
+          <Icon.sliders className="adv__chev" />
+          Sale settings
+          <span className="adv__hint">details</span>
+        </button>
+      </div>
+      <Modal open={settingsOpen} onClose={() => setSettingsOpen(false)} title="Sale settings">
         <ChainDetails state={state} />
         {isActive ? <WithdrawControl state={state} refresh={refresh} /> : null}
-      </Advanced>
-
-      {/* Operator simulation + the manual 90% batch — only meaningful for the active sale. */}
-      {isActive ? <OperatorTools state={state} refresh={refresh} /> : null}
+      </Modal>
     </section>
   );
 }
 
-function Stat({ k, v }: { k: string; v: string }) {
+function Stat({ k, v, hint }: { k: string; v: string; hint?: string }) {
   return (
     <div style={{ minWidth: 0 }}>
-      <div className="zs-tag statgrid__k">{k}</div>
+      <div className="zs-tag statgrid__k">{hint ? <Tip text={hint}>{k}</Tip> : k}</div>
       <div className="zs-num statgrid__v">{v}</div>
     </div>
   );

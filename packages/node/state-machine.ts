@@ -40,6 +40,7 @@ stm.addStateTransition("preorder-state", function* (data) {
     cancel_count: Number(snapshot.cancelCount),
     vault_value: snapshot.vaultValue.toString(),
     token_name: snapshot.tokenName,
+    token_symbol: snapshot.tokenSymbol,
     updated_height: data.blockHeight,
   });
 

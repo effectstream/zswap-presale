@@ -1,15 +1,17 @@
 // Shared presentational primitives, ported/adapted from the ZSwap design system.
-// Coin · Progress · StatusBadge · Advanced disclosure · ConnIndicator · ActionStatus
+// Coin · Progress · StatusBadge · Advanced disclosure · Modal · ConnIndicator · ActionStatus
 // plus small formatting helpers.
 
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import type { Campaign, CampaignStatus } from "../types";
 import { Icon } from "./icons";
 
 // ── token display metadata, derived from the real campaign ───────────────────
-// Our contract only stores a token NAME; the reference's rich token cards want a
-// ticker, tint and glyph too. Derive them deterministically from the name so the
-// coin looks stable across renders.
+// The contract stores both a token NAME and a SYMBOL on-chain. The reference's rich
+// token cards also want a tint + glyph, which we derive deterministically from the
+// name so the coin looks stable across renders. For older contracts that have no
+// on-chain symbol we fall back to a slug of the name.
 const TINTS = ["#5B2BE0", "#0E9F8B", "#C2410C", "#B0257E", "#1D4ED8", "#9333EA", "#0891B2", "#DC2626"];
 
 export interface TokenMeta {
@@ -20,8 +22,16 @@ export interface TokenMeta {
 }
 
 export function tokenMeta(campaign: Campaign | null | undefined): TokenMeta {
-  const name = campaign?.tokenName?.trim() || "TOKENX";
-  const ticker = (name.replace(/[^A-Za-z0-9]/g, "").slice(0, 4) || "TKN").toUpperCase();
+  const named = campaign?.tokenName?.trim();
+  const sym = campaign?.tokenSymbol?.trim();
+  const name = named || "Token";
+  // Prefer the on-chain SYMBOL; otherwise derive a ticker from the name (older contracts
+  // had no symbol), and with no name at all show "TOKEN".
+  const ticker = sym
+    ? sym.toUpperCase()
+    : named
+      ? (named.replace(/[^A-Za-z0-9]/g, "").slice(0, 4) || "TKN").toUpperCase()
+      : "TOKEN";
   let h = 0;
   for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) >>> 0;
   return { name, ticker, tint: TINTS[h % TINTS.length], glyph: name[0]?.toUpperCase() ?? "T" };
@@ -105,15 +115,109 @@ export function Advanced({
   );
 }
 
+// ── modal / popup ─────────────────────────────────────────────────────────────
+// A lightweight, dependency-free dialog: portalled to <body>, dismisses on Escape or a
+// backdrop click, and locks body scroll while open. Used for the contextual "Sale
+// settings" details, which overlay the page on demand instead of expanding the card.
+export function Modal({
+  open,
+  onClose,
+  title,
+  children,
+}: {
+  open: boolean;
+  onClose: () => void;
+  title: ReactNode;
+  children: ReactNode;
+}) {
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    document.addEventListener("keydown", onKey);
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [open, onClose]);
+
+  if (!open) return null;
+  return createPortal(
+    // Close on backdrop mousedown (not click) so a drag that starts inside the panel and
+    // releases on the backdrop doesn't dismiss it; stopPropagation keeps panel clicks in.
+    <div className="modal" role="presentation" onMouseDown={onClose}>
+      <div
+        className="modal__panel"
+        role="dialog"
+        aria-modal="true"
+        aria-label={typeof title === "string" ? title : undefined}
+        onMouseDown={(e) => e.stopPropagation()}
+      >
+        <div className="modal__head">
+          <span className="modal__title">{title}</span>
+          <button type="button" className="modal__close" onClick={onClose} aria-label="Close">
+            <Icon.close />
+          </button>
+        </div>
+        <div className="modal__body">{children}</div>
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
+// ── hover tooltip ─────────────────────────────────────────────────────────────
+// A visible tooltip (native `title` only shows the help cursor and is easy to miss).
+// The bubble is portalled to <body> and fixed-positioned from the trigger's rect, so it
+// is never clipped by a scroll container (e.g. the Sale settings modal). Hover or focus
+// shows it; the trigger carries a dotted underline as the affordance.
+export function Tip({ text, children }: { text: string; children: ReactNode }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
+  const show = () => {
+    const r = ref.current?.getBoundingClientRect();
+    if (r) setPos({ x: r.left + r.width / 2, y: r.top });
+  };
+  const hide = () => setPos(null);
+  return (
+    <span
+      ref={ref}
+      className="tip"
+      tabIndex={0}
+      onMouseEnter={show}
+      onMouseLeave={hide}
+      onFocus={show}
+      onBlur={hide}
+      aria-label={text}
+    >
+      {children}
+      {pos
+        ? createPortal(
+            <span className="tip__pop" role="tooltip" style={{ left: pos.x, top: pos.y }}>
+              {text}
+            </span>,
+            document.body,
+          )
+        : null}
+    </span>
+  );
+}
+
 // ── connection indicator ──────────────────────────────────────────────────────
-export function ConnIndicator({ connected, loading, lastUpdated }: { connected: boolean; loading: boolean; lastUpdated: number | null }) {
+// When connected the label is the network name rather than a bare "Connected", sourced
+// from the build-time VITE_NETWORK env (override via shell or .env.local; falls back to
+// the local dev network).
+const NETWORK = import.meta.env.VITE_NETWORK || "Undeployed";
+export function ConnIndicator({ connected, loading }: { connected: boolean; loading: boolean }) {
   const cls = connected ? "conn__dot--ok" : loading ? "conn__dot--pending" : "conn__dot--err";
-  const label = connected ? "Connected" : loading ? "Connecting…" : "Disconnected";
+  const label = connected ? NETWORK : loading ? "Connecting…" : "Disconnected";
   return (
     <span className="conn">
       <span className={`conn__dot ${cls}`} />
       {label}
-      {connected && lastUpdated ? <span className="conn__time">· {new Date(lastUpdated).toLocaleTimeString()}</span> : null}
     </span>
   );
 }
@@ -126,10 +230,97 @@ export function ActionStatus({ pending, error, ok }: { pending?: boolean; error?
   return null;
 }
 
+/**
+ * Click-to-copy inline text. Shows the FULL value by default (set `short` to truncate),
+ * copies it to the clipboard on click, and flashes "Copied". The full value is always what
+ * gets copied. Mirrors the diag-row copy affordance.
+ */
+export function CopyText({
+  value,
+  short,
+  head = 8,
+  tail = 6,
+  className,
+}: {
+  value: string;
+  short?: boolean;
+  head?: number;
+  tail?: number;
+  className?: string;
+}) {
+  const [copied, setCopied] = useState(false);
+  const copy = async () => {
+    if (!value) return;
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1200);
+    } catch {
+      /* clipboard unavailable (insecure context) — no-op */
+    }
+  };
+  return (
+    <button
+      type="button"
+      className={`copytext${className ? ` ${className}` : ""}`}
+      onClick={() => void copy()}
+      title={copied ? "Copied!" : `${value} — click to copy`}
+    >
+      <Mono>{short ? shortHash(value, head, tail) : value}</Mono>
+      {copied ? <span className="copytext__done">Copied</span> : <Icon.copy className="copytext__icon" />}
+    </button>
+  );
+}
+
 // ── formatting helpers ────────────────────────────────────────────────────────
 export function fmt(n: number, digits = 0): string {
   if (!Number.isFinite(n)) return "0";
   return n.toLocaleString(undefined, { maximumFractionDigits: digits });
+}
+
+/**
+ * Convert a RAW on-chain amount (base units) to a human FULL-token value and format it.
+ * On-chain token amounts are integers in base units where 1 full token = 10^decimals base
+ * units; a holding of "100 GATE" is stored as 10,000,000,000 when decimals = 8. This is the
+ * single source of truth for that conversion — use it (or <TokenAmount>) EVERYWHERE a raw
+ * balance is shown so base units never leak into the UI. `decimals <= 0` means the amount is
+ * already whole units (e.g. NIGHT/USDMx in this app), so it passes through unchanged.
+ */
+export function formatUnits(raw: bigint | number, decimals = 0, digits = 0): string {
+  if (decimals <= 0) return fmt(typeof raw === "bigint" ? Number(raw) : raw, digits);
+  if (typeof raw === "bigint") {
+    const base = 10n ** BigInt(decimals);
+    // Split whole/fractional in bigint space so large balances don't lose precision.
+    return fmt(Number(raw / base) + Number(raw % base) / Number(base), digits);
+  }
+  return fmt(raw / 10 ** decimals, digits);
+}
+
+/**
+ * Render a raw base-unit token amount as full tokens (via formatUnits), optionally with a
+ * symbol. The canonical way to display any on-chain token value.
+ */
+export function TokenAmount({
+  value,
+  decimals = 0,
+  symbol,
+  digits = 0,
+  className,
+  style,
+}: {
+  value: bigint | number;
+  decimals?: number;
+  symbol?: string;
+  digits?: number;
+  className?: string;
+  style?: CSSProperties;
+}) {
+  return (
+    <span className={`zs-num${className ? ` ${className}` : ""}`} style={style}>
+      {formatUnits(value, decimals, digits)}
+      {symbol ? ` ${symbol}` : ""}
+    </span>
+  );
 }
 
 export function shortHash(s: string | null | undefined, head = 8, tail = 6): string {

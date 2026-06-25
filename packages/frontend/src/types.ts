@@ -5,17 +5,19 @@
 /** Sale status codes. 0=open (cancels allowed), 1=locked (sale complete at N·P NIGHT). */
 export type CampaignStatus = 0 | 1; // 0=open, 1=locked
 
-/** Whether the banked NIGHT is locked forever (pump.fun) or owner-withdrawable (presale). */
+/** Whether the banked NIGHT is locked forever or owner-withdrawable. */
 export type NightMode = 0 | 1; // 0=locked, 1=released
 
 export interface Campaign {
-  /** NIGHT charged per TOKENX. */
+  /** NIGHT charged per FULL token. */
   price: number;
-  /** Total TOKENX the contract issues (N). */
+  /** Token decimals; 1 full token = 10^decimals base units. UI amounts below are FULL tokens. */
+  decimals: number;
+  /** Total full tokens the contract issues (N). */
   targetTokens: number;
-  /** The 90% self-serve threshold (in TOKENX). */
+  /** The 90% self-serve threshold (in full tokens). */
   threshold90: number;
-  /** TOKENX bought so far. */
+  /** Full tokens bought so far. */
   tokensSold: number;
   /** NIGHT banked in the vault so far. */
   nightReceived: number;
@@ -25,10 +27,12 @@ export interface Campaign {
   exchangeCount: number;
   /** Count of executed cancel batches. */
   cancelCount: number;
-  /** 0=locked (pump.fun, NIGHT never leaves) · 1=released (owner withdraws after lock). */
+  /** 0=locked (NIGHT never leaves) · 1=released (owner withdraws after lock). */
   nightMode: NightMode;
-  /** Human-readable name of the issued token (e.g. "Batata"). Optional — falls back to "TOKENX". */
+  /** Human-readable NAME of the issued token (e.g. "Gate Token"). Optional — falls back to "TOKENX". */
   tokenName?: string;
+  /** Short SYMBOL / ticker of the issued token (e.g. "GATE"). Optional — derived from the name if empty. */
+  tokenSymbol?: string;
   /** NIGHT currently held by the vault. */
   vaultValue: number;
 }
@@ -106,10 +110,12 @@ export interface HarnessState {
 export interface DeployBody {
   price?: number;
   target?: number;
-  /** true → released (presale, owner can withdraw); false/undefined → locked (pump.fun). */
+  /** true → released (owner can withdraw); false/undefined → locked. */
   nightReleased?: boolean;
-  /** Optional name for the issued token; ignored if not yet supported. */
+  /** Optional NAME for the issued token; ignored if not yet supported. */
   tokenName?: string;
+  /** Optional SYMBOL / ticker for the issued token; derived from the name if omitted. */
+  tokenSymbol?: string;
 }
 export interface DeployResult {
   contractAddress: string;

@@ -38,7 +38,6 @@
     "typescript": "^5.7.2",
     "vite": "^6.0.5",
     "vite-plugin-wasm": "^3.4.1",
-    "vite-plugin-top-level-await": "^1.6.0",
     "vite-plugin-node-stdlib-browser": "0.2.1"
   }
 }

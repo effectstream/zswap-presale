@@ -7,7 +7,7 @@ import type { HarnessState, Offer, Wallet } from "../types";
 // harness-managed wallet. We model a single browser user as the set of buyer
 // wallets they created here, remembered in localStorage (mirrors the reference's
 // `zswap_presale_tickets`). Each prepurchase mints one funded buyer wallet +
-// builds its NIGHT→TOKENX offer; post-90% it also self-serves the exchange so the
+// builds its USDMx→TOKENX offer; post-90% it also self-serves the exchange so the
 // purchase settles immediately. Pre-90% the offer stays committed (pending) until
 // the operator runs the intermediary batch ("Start 90% flow").
 
@@ -33,13 +33,13 @@ export interface UseBuyer {
   heldTokens: number;
   /** TOKENX committed but not yet settled. */
   committedTokens: number;
-  /** NIGHT committed in pending offers. */
+  /** USDMx committed in pending offers. */
   committedNight: number;
   /** Buy `qty` tickets — creates+funds a wallet, builds the offer, settles if past 90%. */
   prepurchase: (qty: number) => Promise<void>;
-  /** Return one of my holdings for a NIGHT refund (while open). */
+  /** Return one of my holdings for a USDMx refund (while open). */
   cancelHolding: (walletId: string) => Promise<void>;
-  /** Return all my holdings for a NIGHT refund (while open). */
+  /** Return all my holdings for a USDMx refund (while open). */
   cancelAll: () => Promise<void>;
   /** Forget the local buyer identity (does not touch chain). */
   forget: () => void;
@@ -59,6 +59,9 @@ export function useBuyer(state: HarnessState | null, refresh: () => void, target
   // TOKENX held in the persistent wallet for the targeted contract (read from the
   // wallet itself, not operator state). Set after a buy + on contract change.
   const [heldTokens, setHeldTokens] = useState(0);
+  // Holdings come back in BASE units; the UI shows FULL tokens. (Campaign counts are
+  // already normalized to full tokens in mapCampaign; holdings are read raw from chain.)
+  const scale = 10 ** (state?.campaign?.decimals ?? 8);
 
   useEffect(() => {
     try {
@@ -78,7 +81,7 @@ export function useBuyer(state: HarnessState | null, refresh: () => void, target
       if (!isConnected()) return;
       try {
         const h = await holdingsFor(targetContract);
-        if (!cancelled) setHeldTokens(Number(h.tokens));
+        if (!cancelled) setHeldTokens(Number(h.tokens) / scale);
       } catch {
         /* leave the last known value */
       }
@@ -99,7 +102,8 @@ export function useBuyer(state: HarnessState | null, refresh: () => void, target
   const prepurchase = useCallback(
     async (qty: number) => {
       const campaign = state?.campaign;
-      const ticker = campaign?.tokenName?.trim() || "TOKENX";
+      // Prefer the on-chain SYMBOL, then the name, then a generic fallback.
+      const ticker = campaign?.tokenSymbol?.trim() || campaign?.tokenName?.trim() || "TOKENX";
       if (!campaign || qty <= 0) return;
       setBusy(true);
       setError(null);
@@ -110,8 +114,8 @@ export function useBuyer(state: HarnessState | null, refresh: () => void, target
           // Gate-free / post-90%: the connected wallet builds + proves + submits its OWN
           // exchange directly — it executes immediately.
           const r = (await client.buy(qty, targetContract)) as { txHash?: string; tokens?: string } | undefined;
-          // The buy returns the persistent wallet's TOKENX balance for this contract.
-          if (r?.tokens !== undefined) setHeldTokens(Number(r.tokens));
+          // The buy returns the persistent wallet's TOKENX balance (base units) for this contract.
+          if (r?.tokens !== undefined) setHeldTokens(Number(r.tokens) / scale);
           setDone(`Bought ${qty.toLocaleString()} ${ticker}${r?.txHash ? ` — tx ${r.txHash.slice(0, 10)}…` : ""}`);
         } else {
           // Pre-90% gated: the buyer can't self-serve (the gate needs the intermediary
@@ -138,7 +142,7 @@ export function useBuyer(state: HarnessState | null, refresh: () => void, target
       setDone(null);
       try {
         await client.cancel([walletId]);
-        setDone("Refunded — TOKENX returned for NIGHT");
+        setDone("Refunded — TOKENX returned for USDMx");
         refresh();
       } catch (e) {
         setError(msg(e));

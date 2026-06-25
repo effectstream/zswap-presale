@@ -9,8 +9,9 @@ export const midnightContract = (() => {
       baseDir: new URL("../contracts-midnight/", import.meta.url).pathname,
       networkId: midnightNetworkConfig.id,
     });
-  } catch (error) {
-    console.error("[Midnight contract read error]", error);
+  } catch {
+    // No contract deployed at start — the normal state now (deploy one from the UI). The
+    // PreorderState STM primitive is skipped; user deploys are tracked by the poller.
     return null;
   }
 })();

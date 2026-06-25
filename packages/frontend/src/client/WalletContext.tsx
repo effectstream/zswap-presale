@@ -13,6 +13,10 @@ export interface WalletState {
   error: string | null;
   connect: () => Promise<void>;
   disconnect: (forget?: boolean) => void;
+  /** Whether the header's "Connect wallet" menu is open. Shared so other CTAs (e.g. the
+      Commit button) can prompt the user to connect by opening it. */
+  connectPromptOpen: boolean;
+  setConnectPromptOpen: (open: boolean) => void;
 }
 
 const WalletContext = createContext<WalletState | null>(null);
@@ -22,6 +26,7 @@ export function WalletProvider({ children }: { children: ReactNode }) {
   const [address, setAddress] = useState<string | null>(walletAddress());
   const [networkId, setNetworkId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [connectPromptOpen, setConnectPromptOpen] = useState(false);
 
   // Learn the network up front so the connect menu can offer the right option
   // (a local dev wallet on undeployed; a public faucet flow on real networks).
@@ -62,7 +67,9 @@ export function WalletProvider({ children }: { children: ReactNode }) {
   }, []);
 
   return (
-    <WalletContext.Provider value={{ status, address, networkId, error, connect, disconnect }}>
+    <WalletContext.Provider
+      value={{ status, address, networkId, error, connect, disconnect, connectPromptOpen, setConnectPromptOpen }}
+    >
       {children}
     </WalletContext.Provider>
   );

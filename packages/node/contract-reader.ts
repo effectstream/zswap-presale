@@ -9,6 +9,8 @@ import { queryLedger } from "@midnight-preorder/engine/core";
 
 export interface CampaignFields {
   price: bigint;
+  decimals: number;
+  scale: bigint;
   targetTokens: bigint;
   threshold90: bigint;
   tokensSold: bigint;
@@ -19,6 +21,7 @@ export interface CampaignFields {
   vaultValue: bigint;
   status: "open" | "locked";
   tokenName: string;
+  tokenSymbol: string;
 }
 
 const indexerCfg = {
@@ -54,6 +57,8 @@ export async function readCampaignFor(address: string): Promise<CampaignFields |
     }
     return {
       price: big(l.price),
+      decimals: Number(l.decimals ?? 0n),
+      scale: big(l.scale ?? 1n),
       targetTokens: big(l.targetTokens),
       threshold90: big(l.threshold90),
       tokensSold: big(l.tokensSold),
@@ -64,6 +69,7 @@ export async function readCampaignFor(address: string): Promise<CampaignFields |
       vaultValue,
       status: Number(l.status) === 1 ? "locked" : "open",
       tokenName: typeof l.tokenName === "string" ? l.tokenName : "",
+      tokenSymbol: typeof l.tokenSymbol === "string" ? l.tokenSymbol : "",
     };
   } catch {
     // Not deployed / not a presale / indexer hiccup → invalid for tracking.
@@ -86,6 +92,7 @@ export function campaignUpsertParams(address: string, c: CampaignFields, updated
     cancel_count: Number(c.cancelCount),
     vault_value: c.vaultValue.toString(),
     token_name: c.tokenName,
+    token_symbol: c.tokenSymbol,
     updated_height: updatedHeight,
   };
 }

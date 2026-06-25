@@ -9,9 +9,12 @@
 
 import { store, type WalletRecord } from "./store.ts";
 import { emit } from "./events.ts";
+import { mintUsdmxTo } from "./tokenswap.ts";
 import {
   MASTER_SEED,
   NIGHT_COLOR,
+  tokenXColor,
+  cpkBytes,
   FUNDER_POOL_SIZE,
   FUND_CHUNK_SIZE,
   FUNDER_SEED_NIGHT,
@@ -288,26 +291,25 @@ export async function createBuyers(count: number, labelPrefix = "buyer"): Promis
 }
 
 /**
- * Fund a buyer with EXACTLY `night` NIGHT (one coin of that value). The master
- * sends it; we wait until the buyer's wallet observes the coin. Updates the
- * record's fundedNight.
+ * Fund a buyer with EXACTLY `night` USDMx (one coin of that value) by minting it via the
+ * tokenswap contract straight to the buyer's coin pubkey; wait until the buyer observes
+ * the coin. `night` is the USDMx payment amount (price · full tokens).
  */
 export async function fundBuyer(rec: WalletRecord, night: bigint): Promise<void> {
+  const USDMX_COLOR = tokenXColor(store.tokenswapAddress);
   const master = await getMaster();
-  // Ensure master has at least this much NIGHT before transferring.
-  await waitForShieldedAmount(master.handle.result.wallet, NIGHT_COLOR, night, 600_000, (bal) =>
-    emit("fund", `master NIGHT balance=${bal} (need >= ${night})`, { walletId: rec.id }),
-  );
-  emit("fund", `funding ${rec.id} with ${night} NIGHT…`, { walletId: rec.id, night });
-  await fundShielded(master.handle.result, rec.handle.shieldedAddress, night, (m) =>
-    emit("fund", m, { walletId: rec.id }),
-  );
-  // Wait for the buyer to receive the full amount.
-  await waitForShieldedAmount(rec.handle.result.wallet, NIGHT_COLOR, night, 600_000, (bal) =>
-    emit("fund", `${rec.id} NIGHT balance=${bal} (want >= ${night})`, { walletId: rec.id }),
+  // Master mints the USDMx to itself (mintShielded is self-only), then transfers it to the buyer.
+  emit("fund", `minting ${night} USDMx to master → ${rec.id}…`, { walletId: rec.id, night });
+  await mintUsdmxTo(cpkBytes(master.handle), night);
+  await waitForShieldedSync(master.handle.result.wallet);
+  await waitForShieldedAmount(master.handle.result.wallet, USDMX_COLOR, night, 600_000);
+  await fundShielded(master.handle.result, rec.handle.shieldedAddress, night, (m) => emit("fund", m, { walletId: rec.id }), USDMX_COLOR);
+  await waitForShieldedSync(rec.handle.result.wallet);
+  await waitForShieldedAmount(rec.handle.result.wallet, USDMX_COLOR, night, 600_000, (bal) =>
+    emit("fund", `${rec.id} USDMx balance=${bal} (want >= ${night})`, { walletId: rec.id }),
   );
   rec.fundedNight = (rec.fundedNight ?? 0n) + night;
-  emit("fund", `${rec.id} funded with ${night} NIGHT`, { walletId: rec.id, night });
+  emit("fund", `${rec.id} funded with ${night} USDMx`, { walletId: rec.id, night });
 }
 
 function chunk<T>(arr: T[], n: number): T[][] {
@@ -338,64 +340,43 @@ export interface FundTarget {
  */
 export async function fundBuyers(targets: FundTarget[]): Promise<void> {
   if (targets.length === 0) return;
-  // Ensure the funder pool exists (no-op if already seeded at startup).
-  await initFunderPool();
+  // Buyers pay the presale in shielded USDMx. The tokenswap's mintShielded can only encrypt
+  // its output to a SELF recipient (minting straight to a buyer fails to resolve their
+  // encryption key), so the MASTER mints the whole batch's USDMx to ITSELF, then TRANSFERS
+  // an exact price·tokens coin to each buyer (a transfer encrypts to the buyer's full
+  // shielded address). `night` here is the USDMx amount (price · full tokens).
+  const USDMX_COLOR = tokenXColor(store.tokenswapAddress);
+  const master = await getMaster();
+  const total = targets.reduce((a, t) => a + t.night, 0n);
 
-  const funders = fundingWallets();
-  const chunks = chunk(targets, FUND_CHUNK_SIZE);
-
-  // Round-robin: funder i owns chunks i, i+F, i+2F, …
-  const perFunder: { funder: WalletRecord; chunks: FundTarget[][] }[] = funders.map((f) => ({
-    funder: f,
-    chunks: [],
-  }));
-  chunks.forEach((c, i) => perFunder[i % funders.length].chunks.push(c));
-
-  const activeFunders = perFunder.filter((p) => p.chunks.length > 0);
-  emit(
-    "fund",
-    `funding ${targets.length} buyer(s): ${chunks.length} chunk(s) of <=${FUND_CHUNK_SIZE}, ` +
-      `round-robin across ${activeFunders.length} funder(s) [${activeFunders.map((p) => p.funder.id).join(", ")}]`,
+  emit("fund", `minting ${total} USDMx to master (to distribute to ${targets.length} buyer(s))…`);
+  await mintUsdmxTo(cpkBytes(master.handle), total);
+  await waitForShieldedSync(master.handle.result.wallet);
+  await waitForShieldedAmount(master.handle.result.wallet, USDMX_COLOR, total, 600_000, (bal) =>
+    emit("fund", `master USDMx balance=${bal} (need >= ${total} to distribute)`),
   );
 
-  // Each funder processes ITS chunks sequentially; funders run in parallel.
-  await Promise.all(
-    activeFunders.map(async ({ funder, chunks: myChunks }) => {
-      for (let ci = 0; ci < myChunks.length; ci++) {
-        const group = myChunks[ci];
-        const outputs = group.map((t) => ({ address: t.rec.handle.shieldedAddress, amount: t.night }));
-        const total = outputs.reduce((a, o) => a + o.amount, 0n);
-        // A funder must hold enough NIGHT for this chunk (it waits for its prior
-        // change to re-sync first — fundShieldedMulti's waitForShieldedSync).
-        await waitForShieldedAmount(funder.handle.result.wallet, NIGHT_COLOR, total, 600_000, (bal) =>
-          emit("fund", `${funder.id} NIGHT balance=${bal} (need >= ${total} for chunk ${ci + 1}/${myChunks.length})`, {
-            walletId: funder.id,
-          }),
-        );
-        emit(
-          "fund",
-          `${funder.id} funding chunk ${ci + 1}/${myChunks.length}: ${group.length} buyers (${group
-            .map((t) => t.rec.id)
-            .join(",")}), total ${total} NIGHT`,
-          { walletId: funder.id },
-        );
-        await fundShieldedMulti(funder.handle.result, outputs, (m) => emit("fund", m, { walletId: funder.id }));
-        for (const t of group) t.rec.fundedNight = (t.rec.fundedNight ?? 0n) + t.night;
-      }
-    }),
-  );
+  // Distribute exact USDMx coins to buyers (chunked; the master re-syncs its change between
+  // chunks via fundShieldedMulti's waitForShieldedSync). The master pays the transfer DUST.
+  const groups = chunk(targets, FUND_CHUNK_SIZE);
+  for (let ci = 0; ci < groups.length; ci++) {
+    const group = groups[ci];
+    const outputs = group.map((t) => ({ address: t.rec.handle.shieldedAddress, amount: t.night }));
+    emit("fund", `distributing USDMx chunk ${ci + 1}/${groups.length}: ${group.length} buyer(s)`);
+    await fundShieldedMulti(master.handle.result, outputs, (m) => emit("fund", m), USDMX_COLOR);
+    for (const t of group) t.rec.fundedNight = (t.rec.fundedNight ?? 0n) + t.night;
+  }
 
-  // Wait for every buyer to observe its exact coin (so offers/build can proceed).
-  emit("fund", `all funding txs submitted; waiting for ${targets.length} buyer(s) to observe coins…`);
+  // Wait for every buyer to observe its exact USDMx coin (so offers/build can proceed).
   await Promise.all(
     targets.map(async ({ rec, night }) => {
       await waitForShieldedSync(rec.handle.result.wallet);
-      await waitForShieldedAmount(rec.handle.result.wallet, NIGHT_COLOR, night, 600_000, (bal) =>
-        emit("fund", `${rec.id} NIGHT balance=${bal} (want >= ${night})`, { walletId: rec.id }),
+      await waitForShieldedAmount(rec.handle.result.wallet, USDMX_COLOR, night, 600_000, (bal) =>
+        emit("fund", `${rec.id} USDMx balance=${bal} (want >= ${night})`, { walletId: rec.id }),
       );
     }),
   );
-  emit("fund", `funding complete: ${targets.length} buyer(s) funded`);
+  emit("fund", `funding complete: ${targets.length} buyer(s) funded with USDMx`);
 }
 
 /**
@@ -408,13 +389,14 @@ export async function createAndFundBuyers(
   count: number,
   minTokens: number,
   maxTokens: number,
-  price: bigint,
+  price: bigint, // NIGHT per FULL token
+  scale: bigint, // base units per full token (10^decimals)
 ): Promise<WalletRecord[]> {
   const created = await createBuyers(count);
   const targets: FundTarget[] = created.map((rec) => {
-    const tokens = BigInt(minTokens + Math.floor(Math.random() * (maxTokens - minTokens + 1)));
-    rec.tokens = tokens;
-    return { rec, night: price * tokens };
+    const tickets = BigInt(minTokens + Math.floor(Math.random() * (maxTokens - minTokens + 1)));
+    rec.tokens = tickets * scale; // store the buyer's intended TOKENX in BASE units
+    return { rec, night: price * tickets }; // NIGHT to fund = price · full tokens
   });
   await fundBuyers(targets);
   return created;

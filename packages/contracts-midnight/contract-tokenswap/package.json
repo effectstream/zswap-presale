@@ -1,0 +1,17 @@
+{
+  "name": "@midnight-preorder/contract-tokenswap",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./contract": "./src/managed/contract/index.js"
+  },
+  "scripts": {
+    "compact": "compact compile +0.30.0 src/tokenswap.compact src/managed/"
+  },
+  "dependencies": {
+    "@midnight-ntwrk/compact-runtime": "0.15.0",
+    "@midnight-ntwrk/compact-js": "2.5.0"
+  }
+}

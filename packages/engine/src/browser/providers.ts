@@ -20,6 +20,8 @@ const buyerPrivateState = () => ({ intermediarySecret: new Uint8Array(32), owner
 
 export interface LedgerSummary {
   price: string;
+  decimals: string;
+  scale: string;
   targetTokens: string;
   threshold90: string;
   tokensSold: string;
@@ -28,10 +30,16 @@ export interface LedgerSummary {
   cancelCount: string;
   nightMode: string;
   tokenName: string;
+  tokenSymbol: string;
   status: string;
+  /** The tokenswap contract address (64-hex) whose token (USDMx) the presale is paid in.
+      Buyers derive the USDMx payment color = tokenXColor(tokenswapAddress) from this. */
+  tokenswapAddress: string;
 }
 
 const s = (v: unknown): string => (typeof v === "bigint" ? v.toString() : String(v));
+const hex = (b: unknown): string =>
+  b instanceof Uint8Array ? Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("") : String(b ?? "");
 
 /** Read + decode the presale contract's on-chain ledger directly from the indexer. */
 export async function readContractLedger(cfg: MidnightConfig): Promise<LedgerSummary | null> {
@@ -42,6 +50,8 @@ export async function readContractLedger(cfg: MidnightConfig): Promise<LedgerSum
   if (!l) return null;
   return {
     price: s(l.price),
+    decimals: s(l.decimals ?? 0n),
+    scale: s(l.scale ?? 1n),
     targetTokens: s(l.targetTokens),
     threshold90: s(l.threshold90),
     tokensSold: s(l.tokensSold),
@@ -50,7 +60,9 @@ export async function readContractLedger(cfg: MidnightConfig): Promise<LedgerSum
     cancelCount: s(l.cancelCount),
     nightMode: s(l.nightMode),
     tokenName: String(l.tokenName ?? ""),
+    tokenSymbol: String(l.tokenSymbol ?? ""),
     status: s(l.status),
+    tokenswapAddress: hex(l.tokenswapAddr),
   };
 }
 
@@ -73,7 +85,9 @@ export function buildBrowserProviders(wallet: ConnectedWallet, cfg: MidnightConf
       const recipe = await facade.balanceFinalizedTransaction(
         bound,
         { shieldedSecretKeys: wr.zswapSecretKeys, dustSecretKey: wr.dustSecretKey },
-        { ttl: ttl ?? new Date(Date.now() + 60 * 60 * 1000) },
+        // Balance ALL token kinds (dust + shielded + UNSHIELDED) — the tokenswap deposit's
+        // receiveUnshielded needs the wallet's unshielded TOKENX input added + signed.
+        { ttl: ttl ?? new Date(Date.now() + 60 * 60 * 1000), tokenKindsToBalance: "all" },
       );
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const signed = await facade.signRecipe(recipe, (payload: any) => wr.unshieldedKeystore.signData(payload));

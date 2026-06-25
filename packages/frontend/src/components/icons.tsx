@@ -86,4 +86,22 @@ export const Icon = {
       <path d="M5 4h9M5 8h9M5 12h9M2 4h.01M2 8h.01M2 12h.01" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
     </svg>
   ),
+  close: (p: IconProps) => (
+    <svg viewBox="0 0 16 16" fill="none" width="15" height="15" {...p}>
+      <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+    </svg>
+  ),
+  sliders: (p: IconProps) => (
+    <svg viewBox="0 0 16 16" fill="none" width="13" height="13" {...p}>
+      <path d="M2.5 5h6M11 5h2.5M2.5 11h2.5M8 11h5.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+      <circle cx="9.5" cy="5" r="1.7" stroke="currentColor" strokeWidth="1.4" />
+      <circle cx="6" cy="11" r="1.7" stroke="currentColor" strokeWidth="1.4" />
+    </svg>
+  ),
+  copy: (p: IconProps) => (
+    <svg viewBox="0 0 16 16" fill="none" width="12" height="12" {...p}>
+      <rect x="5.5" y="5.5" width="8" height="8" rx="1.8" stroke="currentColor" strokeWidth="1.4" />
+      <path d="M10.3 5.5V4c0-.94-.76-1.7-1.7-1.7H4.2c-.94 0-1.7.76-1.7 1.7v4.4c0 .94.76 1.7 1.7 1.7h1.3" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+    </svg>
+  ),
 };

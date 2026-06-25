@@ -97,6 +97,9 @@ h1, h2, h3, p { margin: 0; }
 .zs-btn--ghost:hover:not(:disabled) { background: var(--surface-2); color: var(--ink); }
 .zs-btn--block { width: 100%; justify-content: center; padding: 17px; font-size: 17px; border-radius: var(--r-field); }
 .zs-btn--sm { padding: 8px 13px; font-size: 13px; }
+.commitbtn { display: inline-flex; flex-direction: column; align-items: center; gap: 3px; line-height: 1.15; }
+.commitbtn__main { display: inline-flex; align-items: center; gap: 8px; }
+.commitbtn__sub { font-size: 12px; font-weight: 600; opacity: .8; }
 
 /* ---- pills / badges ----------------------------------------- */
 .zs-pill {
@@ -309,6 +312,35 @@ h1, h2, h3, p { margin: 0; }
 .adv__hint { margin-left: auto; font-size: 11px; font-weight: 600; letter-spacing: 0; text-transform: none; color: var(--ink-4); }
 .adv__body { padding: 6px 2px 4px; display: flex; flex-direction: column; gap: 14px; }
 
+/* ── modal / popup (Sale settings details) ─────────────────────────────────── */
+.modal {
+  position: fixed; inset: 0; z-index: 100;
+  display: flex; align-items: center; justify-content: center; padding: 24px;
+  background: color-mix(in srgb, var(--ink) 34%, transparent);
+  backdrop-filter: blur(2px);
+  animation: modal-fade .14s ease;
+}
+.modal__panel {
+  width: 100%; max-width: 440px; max-height: calc(100vh - 48px); overflow-y: auto;
+  background: var(--surface); border-radius: var(--r-card); box-shadow: var(--sh-pop);
+  animation: modal-pop .16s cubic-bezier(.2, .8, .3, 1);
+}
+.modal__head {
+  display: flex; align-items: center; gap: 12px;
+  padding: 18px 20px 14px; border-bottom: 1px solid var(--line);
+}
+.modal__title { font-weight: 700; font-size: 16px; color: var(--ink); }
+.modal__close {
+  margin-left: auto; flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center;
+  width: 30px; height: 30px; border-radius: var(--r-pill);
+  border: 1px solid var(--line); background: var(--surface); color: var(--ink-2);
+  cursor: pointer; transition: background .15s, color .15s;
+}
+.modal__close:hover { background: var(--surface-2); color: var(--ink); }
+.modal__body { padding: 18px 20px 20px; display: flex; flex-direction: column; gap: 14px; }
+@keyframes modal-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes modal-pop { from { opacity: 0; transform: translateY(8px) scale(.98); } to { opacity: 1; transform: none; } }
+
 /* operator forms inside Advanced */
 .form { display: flex; flex-direction: column; gap: 10px; }
 .form__title { font-size: 12.5px; font-weight: 700; color: var(--ink-2); }
@@ -322,6 +354,13 @@ h1, h2, h3, p { margin: 0; }
 }
 .form input:focus, .form select:focus { border-color: var(--accent-line); }
 .form__actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 2px; }
+.deploy__preview { margin-top: 2px; padding-top: 14px; border-top: 1px dashed var(--line); display: flex; flex-direction: column; gap: 12px; }
+.deploy__head {
+  display: flex; align-items: center; gap: 8px; width: 100%;
+  background: none; border: none; padding: 0; margin: 0; cursor: pointer; text-align: left; color: inherit; font: inherit;
+}
+.deploy__chev { margin-left: auto; color: var(--ink-3); flex: 0 0 auto; transition: transform .2s; }
+.deploy__chev[data-open] { transform: rotate(90deg); }
 
 .action-status { font-size: 12px; font-weight: 600; }
 .action-status--pending { color: var(--warn); }
@@ -424,7 +463,45 @@ h1, h2, h3, p { margin: 0; }
 .diag { display: flex; flex-direction: column; gap: 7px; }
 .diag__row { display: flex; align-items: center; gap: 8px; font-size: 12.5px; }
 .diag__label { color: var(--ink-2); font-weight: 600; display: inline-flex; align-items: center; gap: 6px; }
-.diag__val { margin-left: auto; font-family: var(--font-mono); font-size: 12px; color: var(--ink); }
+.diag__val { margin-left: auto; font-family: var(--font-mono); font-size: 12px; color: var(--ink); text-align: right; }
+.tip { text-decoration: underline dotted var(--ink-4); text-underline-offset: 3px; cursor: help; outline: none; }
+.tip:focus-visible { text-decoration-color: var(--accent); }
+.tip__pop {
+  position: fixed; transform: translate(-50%, calc(-100% - 9px)); z-index: 200;
+  max-width: 260px; padding: 8px 11px; border-radius: 11px;
+  background: var(--ink); color: #fff; font-size: 12px; font-weight: 500; line-height: 1.45;
+  box-shadow: 0 8px 30px -6px rgba(10, 12, 20, .3); pointer-events: none; white-space: normal;
+}
+.diag__copy {
+  margin-left: auto; display: inline-flex; align-items: center; gap: 6px;
+  border: none; background: none; font: inherit; color: var(--ink);
+  padding: 2px 4px; margin-right: -4px; border-radius: var(--r-chip); cursor: pointer;
+  transition: background .15s, color .15s;
+}
+.diag__copy:hover { background: var(--surface-2); color: var(--accent); }
+.diag__copyicon { color: var(--ink-3); flex: 0 0 auto; }
+.diag__copy:hover .diag__copyicon { color: var(--accent); }
+.diag__copied { font-family: var(--font-ui); font-size: 11px; font-weight: 700; color: var(--pos); }
+
+/* "Presales you deployed" rows (My Presales). */
+.mydep__row { display: flex; align-items: flex-start; gap: 10px; padding: 12px 0; border-top: 1px solid var(--line); }
+.mydep__row:first-child { border-top: none; }
+.mydep__main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.mydep__top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.mydep__view { flex: 0 0 auto; align-self: center; }
+
+/* Inline click-to-copy text (e.g. a full contract address in a status line). */
+.copytext {
+  display: inline-flex; align-items: center; gap: 6px; vertical-align: bottom;
+  max-width: 100%; border: none; background: none; font: inherit; color: inherit;
+  padding: 1px 4px; border-radius: var(--r-chip); cursor: pointer; text-align: left;
+  transition: background .15s, color .15s;
+}
+.copytext:hover { background: var(--surface-2); color: var(--accent); }
+.copytext .mono { word-break: break-all; }
+.copytext__icon { color: var(--ink-3); flex: 0 0 auto; }
+.copytext:hover .copytext__icon { color: var(--accent); }
+.copytext__done { font-family: var(--font-ui); font-size: 11px; font-weight: 700; color: var(--pos); flex: 0 0 auto; }
 .dust { font-size: 11px; font-weight: 700; font-family: var(--font-mono); }
 .dust--ok { color: var(--pos); }
 .dust--off { color: var(--ink-4); }
@@ -470,6 +547,38 @@ h1, h2, h3, p { margin: 0; }
 .explore__detail { min-width: 0; }
 /* prepurchase block merged into the detail card */
 .pcard__buy { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line); }
+
+/* ---- sold-out (100% raised): diagonal red corner ribbon ----- */
+/* The card clips the rotated strip to its rounded corner; tooltips/modals are portaled
+   to <body>, so overflow:hidden here never clips them. */
+.pcard--soldout { position: relative; overflow: hidden; }
+.soldout-ribbon {
+  position: absolute;
+  top: 28px;
+  right: -54px;
+  width: 210px;
+  transform: rotate(45deg);
+  background: linear-gradient(180deg, #ff5a5a, #c41f1f);
+  color: #fff;
+  text-align: center;
+  font-weight: 800;
+  font-size: 13px;
+  letter-spacing: .18em;
+  text-transform: uppercase;
+  padding: 8px 0;
+  box-shadow: 0 4px 12px rgba(196, 31, 31, .38);
+  pointer-events: none;
+  z-index: 5;
+}
+.soldout-note {
+  margin-top: 16px;
+  padding: 16px;
+  border-top: 1px solid var(--line);
+  text-align: center;
+  font-size: 13.5px;
+  color: var(--ink-2);
+}
+.soldout-note b { color: #c41f1f; }
 
 /* ---- wallet connect (header) -------------------------------- */
 .wallet { position: relative; display: inline-flex; }

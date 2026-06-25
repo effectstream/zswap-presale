@@ -67,7 +67,8 @@ export async function cancelAll(walletIds?: string[]): Promise<CancelBatchResult
   const before = await readOnChainCampaign(providers, contractAddress);
   if (!before) throw new Error("could not read on-chain campaign");
   if (before.status !== 0) throw new Error(`cancel: sale status is ${before.status} (not open)`);
-  const price = before.price;
+  const price = before.price; // NIGHT per FULL token
+  const scale = before.scale; // base units per full token
 
   // Determine holders: buyers whose on-chain TOKENX balance > 0.
   let candidates = store.buyers();
@@ -91,8 +92,8 @@ export async function cancelAll(walletIds?: string[]): Promise<CancelBatchResult
 
   const results: CancelBatchResult[] = [];
   for (const spec of specs) {
-    const totalToken = spec.tokens;
-    const totalNight = price * totalToken;
+    const totalToken = spec.tokens; // on-chain TOKENX balance, base units
+    const totalNight = (price * totalToken) / scale; // price is per full token
     const rec = store.walletById(spec.walletId);
     if (!rec) throw new Error(`unknown wallet ${spec.walletId}`);
 

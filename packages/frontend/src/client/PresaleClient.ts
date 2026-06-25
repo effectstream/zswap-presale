@@ -33,8 +33,9 @@ export interface PresaleClient {
   // ── multi-presale registry (the sync-node tracks all of these) ───────────────
   /** Every campaign the node has indexed — the STM boot contract + user-tracked ones. */
   listCampaigns(signal?: AbortSignal): Promise<TrackedCampaign[]>;
-  /** Register a contract address to track (throws with a reason if it's not a valid presale). */
-  trackContract(address: string): Promise<TrackedCampaign>;
+  /** Register a contract address to track (throws with a reason if it's not a valid presale).
+   *  `wallet` (the connected browser wallet) is recorded as the deployer for "My Presales". */
+  trackContract(address: string, wallet?: string): Promise<TrackedCampaign>;
 
   // ── buyer actions ────────────────────────────────────────────────────────────
   /** Build NIGHT→TOKENX offers (pre-90% they wait for the intermediary batch). */

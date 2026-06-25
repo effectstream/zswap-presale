@@ -18,7 +18,6 @@ import {
 import { createUnprovenCallTx } from "@midnight-ntwrk/midnight-js-contracts";
 import {
   SEGMENT,
-  NIGHT_COLOR,
   tokenXColor,
   PRESALE_PRIVATE_STATE_ID,
   findCoinAtLeast,
@@ -64,9 +63,11 @@ export async function buildBuyerOffer(
   cfg: MidnightConfig,
   totalToken: bigint,
   totalNight: bigint,
+  tokenswapAddress: string,
 ): Promise<{ provenTxHex: string; shieldedAddress: string | undefined; imbalances: { night: string; token: string } }> {
   const providers = buildBrowserProviders(wallet, cfg);
-  const TOKENX_COLOR = tokenXColor(cfg.contractAddress);
+  const TOKENX_COLOR = tokenXColor(cfg.contractAddress); // the sold token (presale-minted)
+  const USDMX_COLOR = tokenXColor(tokenswapAddress);     // the payment token (tokenswap-minted)
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const wr = wallet.walletResult as any;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -74,32 +75,32 @@ export async function buildBuyerOffer(
 
   let coinSel;
   try {
-    coinSel = await findCoinAtLeast(facade, NIGHT_COLOR, totalNight);
+    coinSel = await findCoinAtLeast(facade, USDMX_COLOR, totalNight);
   } catch {
-    throw new Error(`Insufficient NIGHT to commit (need ${totalNight}). Fund your wallet from the Faucet tab.`);
+    throw new Error(`Insufficient USDMx to commit (need ${totalNight}). Mint USDMx from the Faucet tab.`);
   }
   const { localState, coin } = coinSel;
   const coinValue = coin.value as bigint;
-  const [, nightInput] = localState.spend(wr.zswapSecretKeys, coin, SEGMENT);
-  const nightInputOffer = ZswapOffer.fromInput(nightInput, NIGHT_COLOR, coinValue);
+  const [, payInput] = localState.spend(wr.zswapSecretKeys, coin, SEGMENT);
+  const payInputOffer = ZswapOffer.fromInput(payInput, USDMX_COLOR, coinValue);
   const wantCoin = createShieldedCoinInfo(TOKENX_COLOR, totalToken);
   const tokenOutput = ZswapOutput.new(wantCoin, SEGMENT, wr.zswapSecretKeys.coinPublicKey, wr.zswapSecretKeys.encryptionPublicKey);
   const tokenOutputOffer = ZswapOffer.fromOutput(tokenOutput, TOKENX_COLOR, totalToken);
-  let buyerLegs = nightInputOffer.merge(tokenOutputOffer);
+  let buyerLegs = payInputOffer.merge(tokenOutputOffer);
   const change = coinValue - totalNight;
   if (change > 0n) {
-    const changeCoin = createShieldedCoinInfo(NIGHT_COLOR, change);
+    const changeCoin = createShieldedCoinInfo(USDMX_COLOR, change);
     const changeOutput = ZswapOutput.new(changeCoin, SEGMENT, wr.zswapSecretKeys.coinPublicKey, wr.zswapSecretKeys.encryptionPublicKey);
-    buyerLegs = buyerLegs.merge(ZswapOffer.fromOutput(changeOutput, NIGHT_COLOR, change));
+    buyerLegs = buyerLegs.merge(ZswapOffer.fromOutput(changeOutput, USDMX_COLOR, change));
   }
 
   // A bare offer transaction (no contract call) — unbalanced alone; nets once the
   // operator merges it with the contract's `exchange`. Confirm the buyer's own deltas:
-  // NIGHT surplus +totalNight (input net of change), TOKENX deficit -totalToken.
+  // USDMx surplus +totalNight (input net of change), TOKENX deficit -totalToken.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const unproven: any = Transaction.fromParts("undeployed", buyerLegs, undefined, undefined);
-  const seg = checkImbalances(unproven, SEGMENT, NIGHT_COLOR, TOKENX_COLOR);
-  if (seg.a !== totalNight) throw new Error(`buyer NIGHT delta ${seg.a} != +${totalNight}`);
+  const seg = checkImbalances(unproven, SEGMENT, USDMX_COLOR, TOKENX_COLOR);
+  if (seg.a !== totalNight) throw new Error(`buyer USDMx delta ${seg.a} != +${totalNight}`);
   if (seg.b !== -totalToken) throw new Error(`buyer TOKENX delta ${seg.b} != -${totalToken}`);
 
   const proven = await providers.proofProvider.proveTx(unproven);
@@ -117,10 +118,12 @@ export async function buildProveSubmitExchange(
   cfg: MidnightConfig,
   totalToken: bigint,
   totalNight: bigint,
+  tokenswapAddress: string,
 ): Promise<{ txHash: string; imbalances: { night: string; token: string } }> {
   const providers = buildBrowserProviders(wallet, cfg);
   const contractAddress = cfg.contractAddress;
-  const TOKENX_COLOR = tokenXColor(contractAddress);
+  const TOKENX_COLOR = tokenXColor(contractAddress);   // the sold token (presale-minted)
+  const USDMX_COLOR = tokenXColor(tokenswapAddress);   // the payment token (tokenswap-minted)
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const wr = wallet.walletResult as any;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -175,37 +178,37 @@ export async function buildProveSubmitExchange(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const unproven: any = Transaction.fromParts("undeployed", builtTx.guaranteedOffer, undefined, intent);
 
-  // 4) Fold the buyer's NIGHT input + self-addressed TOKENX output into segment 0.
-  //    The buyer funds its wallet on demand (the Faucet), so it spends ANY NIGHT coin
-  //    worth >= the cost and sends the remainder back to itself as change — keeping
-  //    NIGHT net-zero in segment 0 without needing an exact-value coin.
+  // 4) Fold the buyer's USDMx input + self-addressed TOKENX output into segment 0.
+  //    The buyer mints USDMx on demand (the Faucet), so it spends ANY USDMx coin worth
+  //    >= the cost and sends the remainder back to itself as change — keeping USDMx
+  //    net-zero in segment 0 without needing an exact-value coin.
   let coinSel;
   try {
-    coinSel = await findCoinAtLeast(facade, NIGHT_COLOR, totalNight);
+    coinSel = await findCoinAtLeast(facade, USDMX_COLOR, totalNight);
   } catch {
-    throw new Error(`Insufficient NIGHT to buy (need ${totalNight}). Fund your wallet from the Faucet tab.`);
+    throw new Error(`Insufficient USDMx to buy (need ${totalNight}). Mint USDMx from the Faucet tab.`);
   }
   const { localState, coin } = coinSel;
   const coinValue = coin.value as bigint;
-  const [, nightInput] = localState.spend(wr.zswapSecretKeys, coin, SEGMENT);
-  const nightInputOffer = ZswapOffer.fromInput(nightInput, NIGHT_COLOR, coinValue);
+  const [, payInput] = localState.spend(wr.zswapSecretKeys, coin, SEGMENT);
+  const payInputOffer = ZswapOffer.fromInput(payInput, USDMX_COLOR, coinValue);
   const wantCoin = createShieldedCoinInfo(TOKENX_COLOR, totalToken);
   const tokenOutput = ZswapOutput.new(wantCoin, SEGMENT, wr.zswapSecretKeys.coinPublicKey, wr.zswapSecretKeys.encryptionPublicKey);
   const tokenOutputOffer = ZswapOffer.fromOutput(tokenOutput, TOKENX_COLOR, totalToken);
-  let buyerLegs = nightInputOffer.merge(tokenOutputOffer);
-  // Change: send (coinValue - totalNight) NIGHT back to self so NIGHT nets to 0.
+  let buyerLegs = payInputOffer.merge(tokenOutputOffer);
+  // Change: send (coinValue - totalNight) USDMx back to self so USDMx nets to 0.
   const change = coinValue - totalNight;
   if (change > 0n) {
-    const changeCoin = createShieldedCoinInfo(NIGHT_COLOR, change);
+    const changeCoin = createShieldedCoinInfo(USDMX_COLOR, change);
     const changeOutput = ZswapOutput.new(changeCoin, SEGMENT, wr.zswapSecretKeys.coinPublicKey, wr.zswapSecretKeys.encryptionPublicKey);
-    const changeOffer = ZswapOffer.fromOutput(changeOutput, NIGHT_COLOR, change);
+    const changeOffer = ZswapOffer.fromOutput(changeOutput, USDMX_COLOR, change);
     buyerLegs = buyerLegs.merge(changeOffer);
   }
   unproven.guaranteedOffer = unproven.guaranteedOffer ? unproven.guaranteedOffer.merge(buyerLegs) : buyerLegs;
 
-  // 5) Pre-flight: both NIGHT and TOKENX must net to 0 in segment 0.
-  const seg = checkImbalances(unproven, SEGMENT, NIGHT_COLOR, TOKENX_COLOR);
-  if (seg.a !== 0n) throw new Error(`NIGHT does not net to 0 in segment 0 (got ${seg.a})`);
+  // 5) Pre-flight: both USDMx and TOKENX must net to 0 in segment 0.
+  const seg = checkImbalances(unproven, SEGMENT, USDMX_COLOR, TOKENX_COLOR);
+  if (seg.a !== 0n) throw new Error(`USDMx does not net to 0 in segment 0 (got ${seg.a})`);
   if (seg.b !== 0n) throw new Error(`TOKENX does not net to 0 in segment 0 (got ${seg.b})`);
 
   // 6) Prove (proof server) → submit via the balancer (DUST + submit).

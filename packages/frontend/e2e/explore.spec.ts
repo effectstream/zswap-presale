@@ -6,7 +6,7 @@ import { expect, test } from "@playwright/test";
 test.describe("Explore — multi-presale list", () => {
   test.beforeEach(async ({ page }) => {
     await page.goto("/");
-    await expect(page.getByText("Connected").first()).toBeVisible({ timeout: 20_000 });
+    await expect(page.locator(".conn__dot--ok")).toBeVisible({ timeout: 20_000 });
     await page.getByRole("tab", { name: "Explore" }).click();
   });
 
