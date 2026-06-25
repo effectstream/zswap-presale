@@ -59,6 +59,9 @@ export function useBuyer(state: HarnessState | null, refresh: () => void, target
   // TOKENX held in the persistent wallet for the targeted contract (read from the
   // wallet itself, not operator state). Set after a buy + on contract change.
   const [heldTokens, setHeldTokens] = useState(0);
+  // Holdings come back in BASE units; the UI shows FULL tokens. (Campaign counts are
+  // already normalized to full tokens in mapCampaign; holdings are read raw from chain.)
+  const scale = 10 ** (state?.campaign?.decimals ?? 8);
 
   useEffect(() => {
     try {
@@ -78,7 +81,7 @@ export function useBuyer(state: HarnessState | null, refresh: () => void, target
       if (!isConnected()) return;
       try {
         const h = await holdingsFor(targetContract);
-        if (!cancelled) setHeldTokens(Number(h.tokens));
+        if (!cancelled) setHeldTokens(Number(h.tokens) / scale);
       } catch {
         /* leave the last known value */
       }
@@ -110,8 +113,8 @@ export function useBuyer(state: HarnessState | null, refresh: () => void, target
           // Gate-free / post-90%: the connected wallet builds + proves + submits its OWN
           // exchange directly — it executes immediately.
           const r = (await client.buy(qty, targetContract)) as { txHash?: string; tokens?: string } | undefined;
-          // The buy returns the persistent wallet's TOKENX balance for this contract.
-          if (r?.tokens !== undefined) setHeldTokens(Number(r.tokens));
+          // The buy returns the persistent wallet's TOKENX balance (base units) for this contract.
+          if (r?.tokens !== undefined) setHeldTokens(Number(r.tokens) / scale);
           setDone(`Bought ${qty.toLocaleString()} ${ticker}${r?.txHash ? ` — tx ${r.txHash.slice(0, 10)}…` : ""}`);
         } else {
           // Pre-90% gated: the buyer can't self-serve (the gate needs the intermediary

@@ -1,8 +1,9 @@
 // Shared presentational primitives, ported/adapted from the ZSwap design system.
-// Coin · Progress · StatusBadge · Advanced disclosure · ConnIndicator · ActionStatus
+// Coin · Progress · StatusBadge · Advanced disclosure · Modal · ConnIndicator · ActionStatus
 // plus small formatting helpers.
 
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import type { Campaign, CampaignStatus } from "../types";
 import { Icon } from "./icons";
 
@@ -20,8 +21,10 @@ export interface TokenMeta {
 }
 
 export function tokenMeta(campaign: Campaign | null | undefined): TokenMeta {
-  const name = campaign?.tokenName?.trim() || "TOKENX";
-  const ticker = (name.replace(/[^A-Za-z0-9]/g, "").slice(0, 4) || "TKN").toUpperCase();
+  const named = campaign?.tokenName?.trim();
+  const name = named || "Token";
+  // Derive a ticker from a real name; with no name yet, show "TOKEN" (not a 4-char slice).
+  const ticker = named ? (named.replace(/[^A-Za-z0-9]/g, "").slice(0, 4) || "TKN").toUpperCase() : "TOKEN";
   let h = 0;
   for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) >>> 0;
   return { name, ticker, tint: TINTS[h % TINTS.length], glyph: name[0]?.toUpperCase() ?? "T" };
@@ -105,15 +108,109 @@ export function Advanced({
   );
 }
 
+// ── modal / popup ─────────────────────────────────────────────────────────────
+// A lightweight, dependency-free dialog: portalled to <body>, dismisses on Escape or a
+// backdrop click, and locks body scroll while open. Used for the contextual "Sale
+// settings" details, which overlay the page on demand instead of expanding the card.
+export function Modal({
+  open,
+  onClose,
+  title,
+  children,
+}: {
+  open: boolean;
+  onClose: () => void;
+  title: ReactNode;
+  children: ReactNode;
+}) {
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    document.addEventListener("keydown", onKey);
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [open, onClose]);
+
+  if (!open) return null;
+  return createPortal(
+    // Close on backdrop mousedown (not click) so a drag that starts inside the panel and
+    // releases on the backdrop doesn't dismiss it; stopPropagation keeps panel clicks in.
+    <div className="modal" role="presentation" onMouseDown={onClose}>
+      <div
+        className="modal__panel"
+        role="dialog"
+        aria-modal="true"
+        aria-label={typeof title === "string" ? title : undefined}
+        onMouseDown={(e) => e.stopPropagation()}
+      >
+        <div className="modal__head">
+          <span className="modal__title">{title}</span>
+          <button type="button" className="modal__close" onClick={onClose} aria-label="Close">
+            <Icon.close />
+          </button>
+        </div>
+        <div className="modal__body">{children}</div>
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
+// ── hover tooltip ─────────────────────────────────────────────────────────────
+// A visible tooltip (native `title` only shows the help cursor and is easy to miss).
+// The bubble is portalled to <body> and fixed-positioned from the trigger's rect, so it
+// is never clipped by a scroll container (e.g. the Sale settings modal). Hover or focus
+// shows it; the trigger carries a dotted underline as the affordance.
+export function Tip({ text, children }: { text: string; children: ReactNode }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
+  const show = () => {
+    const r = ref.current?.getBoundingClientRect();
+    if (r) setPos({ x: r.left + r.width / 2, y: r.top });
+  };
+  const hide = () => setPos(null);
+  return (
+    <span
+      ref={ref}
+      className="tip"
+      tabIndex={0}
+      onMouseEnter={show}
+      onMouseLeave={hide}
+      onFocus={show}
+      onBlur={hide}
+      aria-label={text}
+    >
+      {children}
+      {pos
+        ? createPortal(
+            <span className="tip__pop" role="tooltip" style={{ left: pos.x, top: pos.y }}>
+              {text}
+            </span>,
+            document.body,
+          )
+        : null}
+    </span>
+  );
+}
+
 // ── connection indicator ──────────────────────────────────────────────────────
-export function ConnIndicator({ connected, loading, lastUpdated }: { connected: boolean; loading: boolean; lastUpdated: number | null }) {
+// When connected the label is the network name rather than a bare "Connected", sourced
+// from the build-time VITE_NETWORK env (override via shell or .env.local; falls back to
+// the local dev network).
+const NETWORK = import.meta.env.VITE_NETWORK || "Undeployed";
+export function ConnIndicator({ connected, loading }: { connected: boolean; loading: boolean }) {
   const cls = connected ? "conn__dot--ok" : loading ? "conn__dot--pending" : "conn__dot--err";
-  const label = connected ? "Connected" : loading ? "Connecting…" : "Disconnected";
+  const label = connected ? NETWORK : loading ? "Connecting…" : "Disconnected";
   return (
     <span className="conn">
       <span className={`conn__dot ${cls}`} />
       {label}
-      {connected && lastUpdated ? <span className="conn__time">· {new Date(lastUpdated).toLocaleTimeString()}</span> : null}
     </span>
   );
 }

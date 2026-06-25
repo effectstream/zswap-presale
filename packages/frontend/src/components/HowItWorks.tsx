@@ -28,7 +28,7 @@ export function HowItWorks({ state }: { state: HarnessState | null }) {
       h: released ? "Locks, then the owner withdraws" : "Locks — NIGHT stays forever",
       p: released
         ? <>When the full supply sells (N·P NIGHT), the sale locks and the owner can withdraw the vault. Until it locks, holders can refund {ticker} → NIGHT.</>
-        : <>When the full supply sells the sale locks and the banked NIGHT is frozen in the contract forever (pump.fun). Holders can refund {ticker} → NIGHT until it locks.</>,
+        : <>When the full supply sells the sale locks and the banked NIGHT is frozen in the contract forever. Holders can refund {ticker} → NIGHT until it locks.</>,
     },
   ];
 

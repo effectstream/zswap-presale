@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import { usePresaleClient } from "../client/context";
+import { useWallet } from "../client/WalletContext";
 import type { TrackedCampaign } from "../client/syncApi";
 import { useBuyer, type UseBuyer } from "../hooks/useBuyer";
 import type { HarnessState } from "../types";
-import { OperatorTools } from "./BuyPanel";
 import { Icon } from "./icons";
 import { ChainDetails, WithdrawControl } from "./PresaleCard";
-import { Advanced, Coin, fmt, Mono, Progress, shortHash, StatusBadge, tokenMeta } from "./primitives";
+import { Coin, fmt, Modal, Mono, Progress, shortHash, StatusBadge, Tip, tokenMeta } from "./primitives";
 
 const POLL_MS = 5000;
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -199,6 +199,8 @@ function PresaleDetail({
   const buyable = campaign.threshold90 === 0 || sold >= campaign.threshold90;
 
   const [qty, setQty] = useState("");
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const wallet = useWallet();
   const n = Math.floor(parseFloat(qty.replace(/,/g, "")) || 0);
   const cost = n * price;
   const tooMany = n > remaining;
@@ -212,11 +214,37 @@ function PresaleDetail({
     setQty("");
   }
 
-  const buyLabel = locked
-    ? "Sale locked"
-    : !buyable
-      ? "Commit · settles at 90%"
-      : "Buy · shielded ZSwap";
+  // The primary CTA stays active. With no wallet connected, clicking opens the wallet
+  // connect menu (the buyer connects first); once connected it builds + submits the
+  // commit/buy. We only block re-entry while a submit is already in flight.
+  function onCommit() {
+    if (wallet.status !== "connected") {
+      wallet.setConnectPromptOpen(true);
+      return;
+    }
+    void submit();
+  }
+
+  const buttonContent = buyer.busy ? (
+    <>
+      <Icon.shield /> Working…
+    </>
+  ) : locked ? (
+    <>
+      <Icon.shield /> Sale locked
+    </>
+  ) : buyable ? (
+    <>
+      <Icon.shield /> Buy · shielded ZSwap
+    </>
+  ) : (
+    <span className="commitbtn">
+      <span className="commitbtn__main">
+        <Icon.shield /> Commit
+      </span>
+      <span className="commitbtn__sub">Your funds will not be locked now</span>
+    </span>
+  );
 
   return (
     <section className="zs-card pcard">
@@ -236,15 +264,23 @@ function PresaleDetail({
       <p className="pcard__desc">
         A fixed-price, shielded {meta.name} sale on Midnight. {fmt(price)} NIGHT per {meta.ticker};{" "}
         {released
-          ? "banked NIGHT is owner-withdrawable once the sale locks (presale)."
-          : "banked NIGHT stays locked in the contract forever (pump.fun)."}
+          ? "the banked NIGHT is released to the owner once the sale reaches 100%."
+          : "the banked NIGHT stays locked in the contract forever."}
       </p>
 
       <div className="statgrid">
         <Stat k="Token price" v={`${fmt(price)} NIGHT`} />
         <Stat k="Total supply" v={`${fmt(target)} ${meta.ticker}`} />
         <Stat k="Raised" v={`${fmt(campaign.nightReceived)} / ${fmt(target * price)} NIGHT`} />
-        <Stat k="Mode" v={released ? "Presale" : "pump.fun"} />
+        <Stat
+          k="Mode"
+          v={released ? "Unlocked" : "Locked"}
+          hint={
+            released
+              ? "Unlocked: the owner can withdraw the raised NIGHT once the sale reaches 100%."
+              : "Locked: the raised NIGHT stays in the contract forever — it can never be withdrawn."
+          }
+        />
       </div>
 
       <Progress
@@ -273,7 +309,7 @@ function PresaleDetail({
       {/* ── prepurchase (merged into the detail panel) ── */}
       <div className="pcard__buy">
         <div className="buy__top">
-          <div className="zs-field-label">Buy tickets</div>
+          <div className="zs-field-label">Commit</div>
           <button type="button" className="buy__max" onClick={() => setQty(String(remaining))} title="Tickets still available">
             MAX · {fmt(remaining)}
           </button>
@@ -311,12 +347,12 @@ function PresaleDetail({
 
         <button
           type="button"
-          className={`zs-btn zs-btn--block${canAct ? " zs-btn--primary" : ""}`}
+          className="zs-btn zs-btn--block zs-btn--primary"
           style={{ marginTop: 12 }}
-          onClick={() => void submit()}
-          disabled={!canAct}
+          onClick={onCommit}
+          disabled={buyer.busy}
         >
-          <Icon.shield /> {buyer.busy ? "Working…" : buyLabel}
+          {buttonContent}
         </button>
 
         {buyer.error ? <div className="buy__err" style={{ textAlign: "center" }}>{buyer.error}</div> : null}
@@ -333,22 +369,27 @@ function PresaleDetail({
         </div>
       </div>
 
-      {/* Raw chain details for everyone; the owner withdrawal only for the active sale. */}
-      <Advanced label="Sale settings" hint={isActive ? "operator" : "details"}>
+      {/* Raw chain details + (for the active sale) the owner withdrawal, opened on demand
+          in a popup so they overlay the page as "details" instead of expanding the card. */}
+      <div className="adv">
+        <button type="button" className="adv__summary" onClick={() => setSettingsOpen(true)}>
+          <Icon.sliders className="adv__chev" />
+          Sale settings
+          <span className="adv__hint">details</span>
+        </button>
+      </div>
+      <Modal open={settingsOpen} onClose={() => setSettingsOpen(false)} title="Sale settings">
         <ChainDetails state={state} />
         {isActive ? <WithdrawControl state={state} refresh={refresh} /> : null}
-      </Advanced>
-
-      {/* Operator simulation + the manual 90% batch — only meaningful for the active sale. */}
-      {isActive ? <OperatorTools state={state} refresh={refresh} /> : null}
+      </Modal>
     </section>
   );
 }
 
-function Stat({ k, v }: { k: string; v: string }) {
+function Stat({ k, v, hint }: { k: string; v: string; hint?: string }) {
   return (
     <div style={{ minWidth: 0 }}>
-      <div className="zs-tag statgrid__k">{k}</div>
+      <div className="zs-tag statgrid__k">{hint ? <Tip text={hint}>{k}</Tip> : k}</div>
       <div className="zs-num statgrid__v">{v}</div>
     </div>
   );

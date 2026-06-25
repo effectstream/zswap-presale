@@ -1,9 +1,10 @@
+import { useState } from "react";
 import { usePresaleClient } from "../client/context";
 import { useAction } from "../hooks/useAction";
 import type { UseBuyer } from "../hooks/useBuyer";
 import type { HarnessState } from "../types";
 import { Icon } from "./icons";
-import { ActionStatus, Advanced, Coin, fmt, Mono, Progress, shortHash, StatusBadge, tokenMeta } from "./primitives";
+import { ActionStatus, Advanced, Coin, fmt, Mono, Progress, shortHash, StatusBadge, Tip, tokenMeta } from "./primitives";
 
 /**
  * The presale's public face: token identity, headline stats, progress, and the
@@ -26,8 +27,8 @@ export function PresaleCard({ state, refresh, buyer }: { state: HarnessState | n
   const tagline = campaign
     ? `A fixed-price, shielded ${meta.name} sale on Midnight. ${fmt(price)} NIGHT per ${meta.ticker}; ` +
       (released
-        ? "banked NIGHT is owner-withdrawable once the sale locks (presale)."
-        : "banked NIGHT stays locked in the contract forever (pump.fun).")
+        ? "the banked NIGHT is released to the owner once the sale reaches 100%."
+        : "the banked NIGHT stays locked in the contract forever.")
     : "No presale is deployed yet. Open Advanced below to configure and deploy one.";
 
   return (
@@ -53,7 +54,7 @@ export function PresaleCard({ state, refresh, buyer }: { state: HarnessState | n
         <Stat k="Token price" v={`${fmt(price)} NIGHT`} />
         <Stat k="Total supply" v={`${fmt(target)} ${meta.ticker}`} />
         <Stat k="Raised" v={`${fmt(raised)} / ${fmt(target * price)} NIGHT`} />
-        <Stat k="Mode" v={released ? "Presale" : "pump.fun"} />
+        <Stat k="Mode" v={released ? "Unlocked" : "Locked"} />
       </div>
 
       <Progress
@@ -96,57 +97,160 @@ function Stat({ k, v }: { k: string; v: string }) {
   );
 }
 
-// ── see-data: raw chain details ──────────────────────────────────────────────
-export function ChainDetails({ state }: { state: HarnessState | null }) {
+// ── see-data: raw chain details (opened in the "Sale settings" popup) ─────────
+// Every field's label carries a visible hover tooltip (the <Tip> primitive); the
+// contract address copies in full on click.
+export function ChainDetails({ state, preview }: { state: HarnessState | null; preview?: boolean }) {
   const c = state?.campaign;
   if (!c) return null;
+  const meta = tokenMeta(c);
+  const released = c.nightMode === 1;
+  const unlockAt = c.targetTokens * c.price; // N × P — the NIGHT the vault holds once fully sold.
+  // `preview` (the Deploy form) hides the on-chain address + the runtime counters that are
+  // always 0/empty before deploy, leaving just the config the form actually sets.
   return (
     <div className="diag">
-      <div className="diag__row">
-        <span className="diag__label">Contract</span>
-        <Mono title={state?.contractAddress ?? undefined} >{shortHash(state?.contractAddress, 8, 6)}</Mono>
-      </div>
-      <div className="diag__row"><span className="diag__label">90% threshold</span><span className="diag__val">{fmt(c.threshold90)}</span></div>
-      <div className="diag__row"><span className="diag__label">Vault (NIGHT)</span><span className="diag__val">{fmt(c.vaultValue)}</span></div>
-      <div className="diag__row"><span className="diag__label">Exchanges · cancels</span><span className="diag__val">{c.exchangeCount} · {c.cancelCount}</span></div>
+      {!preview && (
+        <CopyRow
+          label="Contract"
+          hint="On-chain ZSwapPresale address. Click to copy the full address."
+          value={state?.contractAddress ?? ""}
+        />
+      )}
+      <DiagRow
+        label="Initial price per token (P)"
+        hint={`Fixed NIGHT price for one ${meta.ticker}, set when the sale was deployed.`}
+        val={`${fmt(c.price)} NIGHT`}
+      />
+      <DiagRow
+        label="Total tokens (N)"
+        hint={`The full ${meta.ticker} supply this sale will ever issue.`}
+        val={`${fmt(c.targetTokens)} ${meta.ticker}`}
+      />
+      <DiagRow
+        label="90% threshold"
+        hint={`Once ${fmt(c.threshold90)} ${meta.ticker} (90% of N) are sold, buyers self-serve their own ZSwap. Before that, offers are committed and settled together by the operator.`}
+        val={`${fmt(c.threshold90)} ${meta.ticker}`}
+      />
+      <DiagRow
+        label="Vault type"
+        hint={
+          released
+            ? `Unlocked: the owner can withdraw the banked NIGHT once the sale reaches 100% (the vault reaches N×P = ${fmt(unlockAt)} NIGHT).`
+            : "Locked: the banked NIGHT can never leave the contract."
+        }
+        val={released ? `Unlocked after ${fmt(unlockAt)} NIGHT` : "Permanently locked"}
+      />
+      {!preview && (
+        <>
+          <DiagRow
+            label="Vault (NIGHT)"
+            hint="NIGHT currently banked in the contract from settled ZSwaps."
+            val={`${fmt(c.vaultValue)} NIGHT`}
+          />
+          <DiagRow
+            label="ZSwaps"
+            hint="On-chain NIGHT→token exchange settlements so far."
+            val={fmt(c.exchangeCount)}
+          />
+          <DiagRow
+            label="Tokens given"
+            hint={`Total ${meta.ticker} handed to buyers across all ZSwaps.`}
+            val={`${fmt(c.tokensSold)} ${meta.ticker}`}
+          />
+          <DiagRow
+            label="NIGHT taken"
+            hint="Total NIGHT taken from buyers across all ZSwaps."
+            val={`${fmt(c.nightReceived)} NIGHT`}
+          />
+          <DiagRow
+            label="Cancels"
+            hint={`Refunds: buyers who returned ${meta.ticker} for their NIGHT back (only while the sale is open).`}
+            val={fmt(c.cancelCount)}
+          />
+        </>
+      )}
     </div>
   );
 }
 
-// ── owner: withdraw the vault (released mode, after lock) ─────────────────────
+// One label→value row; the label carries a hover tooltip explaining the field.
+function DiagRow({ label, hint, val }: { label: string; hint: string; val: string }) {
+  return (
+    <div className="diag__row">
+      <Tip text={hint}>
+        <span className="diag__label">{label}</span>
+      </Tip>
+      <span className="diag__val">{val}</span>
+    </div>
+  );
+}
+
+// The contract address row: shortened to fit, copies the full address on click.
+function CopyRow({ label, hint, value }: { label: string; hint: string; value: string }) {
+  const [copied, setCopied] = useState(false);
+  const copy = async () => {
+    if (!value) return;
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1200);
+    } catch {
+      /* clipboard unavailable (insecure context) — no-op */
+    }
+  };
+  return (
+    <div className="diag__row">
+      <Tip text={hint}>
+        <span className="diag__label">{label}</span>
+      </Tip>
+      <button
+        type="button"
+        className="diag__copy"
+        onClick={() => void copy()}
+        title={copied ? "Copied!" : `${value} — click to copy`}
+      >
+        <Mono>{shortHash(value, 8, 6)}</Mono>
+        {copied ? <span className="diag__copied">Copied</span> : <Icon.copy className="diag__copyicon" />}
+      </button>
+    </div>
+  );
+}
+
+// ── owner: withdraw the vault (presale mode, after lock) ──────────────────────
+// Locked-mode vaults are permanently locked, so the owner action only exists for
+// Unlocked (released) sales — the "Vault type" row above already states the lock semantics.
 export function WithdrawControl({ state, refresh }: { state: HarnessState | null; refresh: () => void }) {
-  const c = state?.campaign;
-  const released = c?.nightMode === 1;
-  const locked = c?.status === 1;
-  const canWithdraw = Boolean(released && locked);
   const client = usePresaleClient();
   const withdraw = useAction(client.withdraw, refresh);
-  const result = withdraw.result?.result;
+  const c = state?.campaign;
+  const released = c?.nightMode === 1;
+  if (!c || !released) return null;
 
-  const reason = !c
-    ? "No presale deployed yet."
-    : !released
-      ? "NIGHT is locked (pump.fun mode) — it can never be withdrawn."
-      : !locked
-        ? "The vault unlocks once the sale locks (reaches N·P NIGHT)."
-        : null;
+  const locked = c.status === 1;
+  const result = withdraw.result?.result;
+  const unlockAt = c.targetTokens * c.price;
 
   return (
     <div className="form">
-      <div className="form__title">Owner · withdraw vault</div>
+      <div className="form__title">Owner payout</div>
+      <p className="note">
+        Buyers pay in NIGHT, which the contract holds in its vault. As the sale creator you can
+        move that NIGHT to your own wallet — but only after the sale sells out
+        {locked ? "." : `, i.e. once the vault reaches ${fmt(unlockAt)} NIGHT.`}
+      </p>
       <div className="form__actions">
         <button
           type="button"
           className="zs-btn zs-btn--sm"
           onClick={() => void withdraw.run()}
-          disabled={withdraw.pending || !canWithdraw}
-          title={canWithdraw ? "Drain the vault to the owner" : reason ?? "Withdraw"}
+          disabled={withdraw.pending || !locked}
+          title={locked ? "Send the vault’s NIGHT to your wallet" : `Locked until the vault reaches ${fmt(unlockAt)} NIGHT`}
         >
-          Withdraw vault → owner
+          {locked ? `Withdraw ${fmt(c.vaultValue)} NIGHT to my wallet` : "Withdraw to my wallet (after sell-out)"}
         </button>
         <ActionStatus pending={withdraw.pending} error={withdraw.error} ok={result ? `Withdrew ${fmt(result.totalNight)} NIGHT` : null} />
       </div>
-      {reason ? <p className="note">{reason}</p> : null}
     </div>
   );
 }

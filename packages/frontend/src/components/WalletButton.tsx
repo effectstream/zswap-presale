@@ -53,15 +53,16 @@ export function WalletButton() {
     );
   }
 
-  // idle / error
+  // idle / error — the connect menu's open state is shared (via the wallet context) so
+  // other CTAs like the Commit button can open it.
   return (
     <div className="wallet">
-      <button type="button" className="zs-btn zs-btn--ghost" onClick={() => setOpen((o) => !o)}>
+      <button type="button" className="zs-btn zs-btn--ghost" onClick={() => w.setConnectPromptOpen(!w.connectPromptOpen)}>
         <Icon.shield /> Connect wallet
       </button>
-      {open ? (
-        <div className="wallet__menu" onMouseLeave={() => setOpen(false)}>
-          <button type="button" className="wallet__item" onClick={() => { void w.connect(); setOpen(false); }}>
+      {w.connectPromptOpen ? (
+        <div className="wallet__menu" onMouseLeave={() => w.setConnectPromptOpen(false)}>
+          <button type="button" className="wallet__item" onClick={() => { void w.connect(); w.setConnectPromptOpen(false); }}>
             {undeployed ? "Local dev wallet" : "Local wallet (seed)"}
           </button>
           {undeployed ? (

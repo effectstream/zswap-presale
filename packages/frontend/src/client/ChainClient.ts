@@ -31,18 +31,24 @@ function statusCode(v: unknown): CampaignStatus {
 function nightModeCode(v: unknown): NightMode {
   if (v === 1) return 1;
   if (typeof v === "string" && v.toLowerCase() === "released") return 1;
-  return 0; // 0 / "locked" / pump.fun
+  return 0; // 0 / "locked"
 }
 
 /** Map a sync-node `campaign` row (snake_case, see packages/database) to the UI Campaign. */
 function mapCampaign(row: Record<string, unknown> | null | undefined): Campaign | null {
   if (!row) return null;
   const name = typeof row.token_name === "string" && row.token_name.trim() !== "" ? row.token_name : undefined;
+  // On-chain token amounts are BASE units; the UI works in FULL tokens. Normalize the
+  // token COUNTS here (÷ 10^decimals) so every downstream component stays full-token —
+  // only the client offer-builders re-multiply by scale. Price/NIGHT are not scaled.
+  const decimals = num(row.decimals ?? 8);
+  const scale = 10 ** decimals;
   return {
     price: num(row.price),
-    targetTokens: num(row.target_tokens),
-    threshold90: num(row.threshold90),
-    tokensSold: num(row.tokens_sold),
+    decimals,
+    targetTokens: num(row.target_tokens) / scale,
+    threshold90: num(row.threshold90) / scale,
+    tokensSold: num(row.tokens_sold) / scale,
     nightReceived: num(row.night_received),
     status: statusCode(row.status),
     exchangeCount: num(row.exchange_count),
@@ -79,18 +85,21 @@ async function clientExchange(totalToken: bigint, contractAddress?: string): Pro
   // buyer can purchase any tracked presale, not just the node's boot one.
   const cfg = await fetchMidnightConfig(contractAddress);
   const ledger = await readContractLedger(cfg);
-  const price = BigInt(ledger?.price ?? "0");
+  const price = BigInt(ledger?.price ?? "0"); // NIGHT per full token
+  const scale = BigInt(ledger?.scale ?? "1"); // base units per full token
+  // `totalToken` here is the buyer's qty in FULL tokens. The contract mints base units.
+  const totalTokenBase = totalToken * scale;
   const totalNight = price * totalToken;
 
   // The persistent browser wallet (same seed across buys; TOKENX accumulates in it).
   // It must already hold enough NIGHT — funded on demand via the Faucet tab.
   const wallet = await getWallet(cfg);
-  const res = await buildProveSubmitExchange(wallet, cfg, totalToken, totalNight);
+  const res = await buildProveSubmitExchange(wallet, cfg, totalTokenBase, totalNight);
   const held = await readHoldings(wallet, cfg.contractAddress).catch(() => ({ tokens: 0n }));
   return {
     ...res,
     shieldedAddress: wallet.shieldedAddressBech32 ?? wallet.shieldedAddress,
-    totalToken: totalToken.toString(),
+    totalToken: totalTokenBase.toString(),
     totalNight: totalNight.toString(),
     tokens: held.tokens.toString(),
   };
@@ -111,15 +120,18 @@ async function clientPostOffer(totalToken: bigint, contractAddress?: string): Pr
   const { getWallet } = await import("./walletStore");
   const cfg = await fetchMidnightConfig(contractAddress);
   const ledger = await readContractLedger(cfg);
-  const price = BigInt(ledger?.price ?? "0");
+  const price = BigInt(ledger?.price ?? "0"); // NIGHT per full token
+  const scale = BigInt(ledger?.scale ?? "1"); // base units per full token
+  // `totalToken` here is the buyer's qty in FULL tokens. The offer carries base units.
+  const totalTokenBase = totalToken * scale;
   const totalNight = price * totalToken;
 
   const wallet = await getWallet(cfg);
-  const { provenTxHex, shieldedAddress } = await buildBuyerOffer(wallet, cfg, totalToken, totalNight);
+  const { provenTxHex, shieldedAddress } = await buildBuyerOffer(wallet, cfg, totalTokenBase, totalNight);
   const res = await fetch("/api/offers", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ tokens: Number(totalToken), provenTx: provenTxHex, buyerAddress: shieldedAddress }),
+    body: JSON.stringify({ tokens: Number(totalTokenBase), provenTx: provenTxHex, buyerAddress: shieldedAddress }),
   });
   const text = await res.text();
   if (!res.ok) throw new Error(`POST /api/offers ${res.status}: ${text.slice(0, 300)}`);
@@ -128,21 +140,25 @@ async function clientPostOffer(totalToken: bigint, contractAddress?: string): Pr
 
 export const presaleClient: PresaleClient = {
   async getState(signal): Promise<HarnessState> {
-    let campaign: Campaign | null = null;
-    let contractAddress: string | null = null;
-    try {
-      const row = await getJson<Record<string, unknown>>("/api/campaign", signal);
-      campaign = mapCampaign(row);
-      contractAddress = (row?.contract_address as string) ?? null;
-    } catch {
-      // The sync-node may not have indexed a contract yet — surface an empty state,
-      // not a crash. (useHarnessState will still show "connected" via the fetch.)
-      campaign = null;
-    }
+    // The benign "backend up, no campaign indexed yet" case is a 200 with a `null` body
+    // (packages/node/api.ts returns `rows[0] ?? null`): getJson resolves to null and we
+    // surface an empty state. Genuine failures — sync-node unreachable, 5xx, bad JSON —
+    // are deliberately NOT swallowed: they propagate so useHarnessState flips
+    // `connected:false` and the dashboard's indicator/banner stay honest, instead of
+    // forever reading "Connected" against a backend that's actually down.
+    const row = await getJson<Record<string, unknown>>("/api/campaign", signal);
     // Holdings are NOT in this snapshot — they're read per-contract from the buyer's
     // persistent wallet (see useBuyer + walletStore.readWalletHoldings), since a buyer
     // owns one wallet whose TOKENX balance is per-contract.
-    return { contractAddress, campaign, wallets: [], offers: [], exchanges: [], cancels: [], withdrawals: [] };
+    return {
+      contractAddress: (row?.contract_address as string) ?? null,
+      campaign: mapCampaign(row),
+      wallets: [],
+      offers: [],
+      exchanges: [],
+      cancels: [],
+      withdrawals: [],
+    };
   },
 
   // Operator actions run on the harness, so surface ITS progress stream (deploy /
