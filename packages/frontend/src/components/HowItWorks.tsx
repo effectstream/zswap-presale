@@ -13,22 +13,22 @@ export function HowItWorks({ state }: { state: HarnessState | null }) {
 
   const phases: { h: string; p: ReactNode }[] = [
     {
-      h: "Prepurchase with NIGHT",
-      p: <>Commit NIGHT for shielded {ticker} tickets. Your NIGHT is held in a self-addressed ZSwap offer — nothing is revealed on-chain.</>,
+      h: "Prepurchase with USDMx",
+      p: <>Commit USDMx for shielded {ticker} tickets. Your USDMx is held in a self-addressed ZSwap offer — nothing is revealed on-chain.</>,
     },
     {
       h: "The batch settles at 90%",
-      p: <>An intermediary gathers committed offers and executes them in batches — one merged exchange per block. You receive your {ticker}; the NIGHT banks into the contract vault.</>,
+      p: <>An intermediary gathers committed offers and executes them in batches — one merged exchange per block. You receive your {ticker}; the USDMx banks into the contract vault.</>,
     },
     {
       h: "Self-serve after 90%",
       p: <>Once 90% of the supply is sold, anyone can execute their own purchase immediately, without waiting for the batch.</>,
     },
     {
-      h: released ? "Locks, then the owner withdraws" : "Locks — NIGHT stays forever",
+      h: released ? "Locks, then the owner withdraws" : "Locks — USDMx stays forever",
       p: released
-        ? <>When the full supply sells (N·P NIGHT), the sale locks and the owner can withdraw the vault. Until it locks, holders can refund {ticker} → NIGHT.</>
-        : <>When the full supply sells the sale locks and the banked NIGHT is frozen in the contract forever. Holders can refund {ticker} → NIGHT until it locks.</>,
+        ? <>When the full supply sells (N·P USDMx), the sale locks and the owner can withdraw the vault. Until it locks, holders can refund {ticker} → USDMx.</>
+        : <>When the full supply sells the sale locks and the banked USDMx is frozen in the contract forever. Holders can refund {ticker} → USDMx until it locks.</>,
     },
   ];
 
@@ -52,7 +52,7 @@ export function HowItWorks({ state }: { state: HarnessState | null }) {
 
       <div className="how__safe">
         <Icon.shield style={{ color: "var(--accent)", flex: "0 0 auto" }} />
-        <span>Your funds are committed as a shielded ZSwap. While the sale is open you can always refund your tickets for NIGHT.</span>
+        <span>Your funds are committed as a shielded ZSwap. While the sale is open you can always refund your tickets for USDMx.</span>
       </div>
     </section>
   );

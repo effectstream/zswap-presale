@@ -4,6 +4,7 @@ import { DeployPresale } from "./components/DeployPresale";
 import { ExplorePresales } from "./components/ExplorePresales";
 import { Faucet } from "./components/Faucet";
 import { HoldingsPanel } from "./components/HoldingsPanel";
+import { MyDeployedPresales } from "./components/MyDeployedPresales";
 import { HowItWorks } from "./components/HowItWorks";
 import { Mark } from "./components/icons";
 import { ConnIndicator } from "./components/primitives";
@@ -29,6 +30,12 @@ export function App() {
   const { state, connected, error, loading, refresh } = useHarnessState(3000);
   const { networkId } = useWallet();
   const [section, setSection] = useState<Section>("explore");
+  // Cross-tab link: "View" on a deployed presale (My Presales) jumps to its Explore detail.
+  const [exploreSelect, setExploreSelect] = useState<string | null>(null);
+  const viewInExplore = (address: string) => {
+    setExploreSelect(address);
+    setSection("explore");
+  };
 
   // No faucet on mainnet — you don't faucet real funds.
   const sections = SECTIONS.filter(([id]) => !(id === "faucet" && networkId === "mainnet"));
@@ -39,7 +46,7 @@ export function App() {
       : section === "mine"
         ? { t: "My Presales", s: "Your holdings and refunds — or deploy a new presale." }
         : section === "faucet"
-          ? { t: "Faucet", s: "Get NIGHT to spend on a presale." }
+          ? { t: "Faucet", s: "Mint USDMx to spend on a presale." }
           : { t: "How it works", s: "The shielded presale lifecycle, end to end." };
 
   return (
@@ -103,10 +110,11 @@ export function App() {
             </div>
 
             {section === "explore" ? (
-              <ExplorePresales globalState={state} refreshGlobal={refresh} />
+              <ExplorePresales globalState={state} refreshGlobal={refresh} selectAddress={exploreSelect} />
             ) : section === "mine" ? (
               <div className="col-narrow">
                 <HoldingsPanel />
+                <MyDeployedPresales onView={viewInExplore} />
                 <DeployPresale state={state} refresh={refresh} />
               </div>
             ) : section === "faucet" ? (

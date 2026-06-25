@@ -25,10 +25,10 @@ export function PresaleCard({ state, refresh, buyer }: { state: HarnessState | n
   const released = campaign?.nightMode === 1;
 
   const tagline = campaign
-    ? `A fixed-price, shielded ${meta.name} sale on Midnight. ${fmt(price)} NIGHT per ${meta.ticker}; ` +
+    ? `A fixed-price, shielded ${meta.name} sale on Midnight. ${fmt(price)} USDMx per ${meta.ticker}; ` +
       (released
-        ? "the banked NIGHT is released to the owner once the sale reaches 100%."
-        : "the banked NIGHT stays locked in the contract forever.")
+        ? "the banked USDMx is released to the owner once the sale reaches 100%."
+        : "the banked USDMx stays locked in the contract forever.")
     : "No presale is deployed yet. Open Advanced below to configure and deploy one.";
 
   return (
@@ -51,9 +51,9 @@ export function PresaleCard({ state, refresh, buyer }: { state: HarnessState | n
       <p className="pcard__desc">{tagline}</p>
 
       <div className="statgrid">
-        <Stat k="Token price" v={`${fmt(price)} NIGHT`} />
+        <Stat k="Token price" v={`${fmt(price)} USDMx`} />
         <Stat k="Total supply" v={`${fmt(target)} ${meta.ticker}`} />
-        <Stat k="Raised" v={`${fmt(raised)} / ${fmt(target * price)} NIGHT`} />
+        <Stat k="Raised" v={`${fmt(raised)} / ${fmt(target * price)} USDMx`} />
         <Stat k="Mode" v={released ? "Unlocked" : "Locked"} />
       </div>
 
@@ -105,7 +105,7 @@ export function ChainDetails({ state, preview }: { state: HarnessState | null; p
   if (!c) return null;
   const meta = tokenMeta(c);
   const released = c.nightMode === 1;
-  const unlockAt = c.targetTokens * c.price; // N × P — the NIGHT the vault holds once fully sold.
+  const unlockAt = c.targetTokens * c.price; // N × P — the USDMx the vault holds once fully sold.
   // `preview` (the Deploy form) hides the on-chain address + the runtime counters that are
   // always 0/empty before deploy, leaving just the config the form actually sets.
   return (
@@ -119,8 +119,8 @@ export function ChainDetails({ state, preview }: { state: HarnessState | null; p
       )}
       <DiagRow
         label="Initial price per token (P)"
-        hint={`Fixed NIGHT price for one ${meta.ticker}, set when the sale was deployed.`}
-        val={`${fmt(c.price)} NIGHT`}
+        hint={`Fixed USDMx price for one ${meta.ticker}, set when the sale was deployed.`}
+        val={`${fmt(c.price)} USDMx`}
       />
       <DiagRow
         label="Total tokens (N)"
@@ -136,21 +136,21 @@ export function ChainDetails({ state, preview }: { state: HarnessState | null; p
         label="Vault type"
         hint={
           released
-            ? `Unlocked: the owner can withdraw the banked NIGHT once the sale reaches 100% (the vault reaches N×P = ${fmt(unlockAt)} NIGHT).`
-            : "Locked: the banked NIGHT can never leave the contract."
+            ? `Unlocked: the owner can withdraw the banked USDMx once the sale reaches 100% (the vault reaches N×P = ${fmt(unlockAt)} USDMx).`
+            : "Locked: the banked USDMx can never leave the contract."
         }
-        val={released ? `Unlocked after ${fmt(unlockAt)} NIGHT` : "Permanently locked"}
+        val={released ? `Unlocked after ${fmt(unlockAt)} USDMx` : "Permanently locked"}
       />
       {!preview && (
         <>
           <DiagRow
-            label="Vault (NIGHT)"
-            hint="NIGHT currently banked in the contract from settled ZSwaps."
-            val={`${fmt(c.vaultValue)} NIGHT`}
+            label="Vault (USDMx)"
+            hint="USDMx currently banked in the contract from settled ZSwaps."
+            val={`${fmt(c.vaultValue)} USDMx`}
           />
           <DiagRow
             label="ZSwaps"
-            hint="On-chain NIGHT→token exchange settlements so far."
+            hint="On-chain USDMx→token exchange settlements so far."
             val={fmt(c.exchangeCount)}
           />
           <DiagRow
@@ -159,13 +159,13 @@ export function ChainDetails({ state, preview }: { state: HarnessState | null; p
             val={`${fmt(c.tokensSold)} ${meta.ticker}`}
           />
           <DiagRow
-            label="NIGHT taken"
-            hint="Total NIGHT taken from buyers across all ZSwaps."
-            val={`${fmt(c.nightReceived)} NIGHT`}
+            label="USDMx taken"
+            hint="Total USDMx taken from buyers across all ZSwaps."
+            val={`${fmt(c.nightReceived)} USDMx`}
           />
           <DiagRow
             label="Cancels"
-            hint={`Refunds: buyers who returned ${meta.ticker} for their NIGHT back (only while the sale is open).`}
+            hint={`Refunds: buyers who returned ${meta.ticker} for their USDMx back (only while the sale is open).`}
             val={fmt(c.cancelCount)}
           />
         </>
@@ -235,9 +235,9 @@ export function WithdrawControl({ state, refresh }: { state: HarnessState | null
     <div className="form">
       <div className="form__title">Owner payout</div>
       <p className="note">
-        Buyers pay in NIGHT, which the contract holds in its vault. As the sale creator you can
-        move that NIGHT to your own wallet — but only after the sale sells out
-        {locked ? "." : `, i.e. once the vault reaches ${fmt(unlockAt)} NIGHT.`}
+        Buyers pay in USDMx, which the contract holds in its vault. As the sale creator you can
+        move that USDMx to your own wallet — but only after the sale sells out
+        {locked ? "." : `, i.e. once the vault reaches ${fmt(unlockAt)} USDMx.`}
       </p>
       <div className="form__actions">
         <button
@@ -245,11 +245,11 @@ export function WithdrawControl({ state, refresh }: { state: HarnessState | null
           className="zs-btn zs-btn--sm"
           onClick={() => void withdraw.run()}
           disabled={withdraw.pending || !locked}
-          title={locked ? "Send the vault’s NIGHT to your wallet" : `Locked until the vault reaches ${fmt(unlockAt)} NIGHT`}
+          title={locked ? "Send the vault’s USDMx to your wallet" : `Locked until the vault reaches ${fmt(unlockAt)} USDMx`}
         >
-          {locked ? `Withdraw ${fmt(c.vaultValue)} NIGHT to my wallet` : "Withdraw to my wallet (after sell-out)"}
+          {locked ? `Withdraw ${fmt(c.vaultValue)} USDMx to my wallet` : "Withdraw to my wallet (after sell-out)"}
         </button>
-        <ActionStatus pending={withdraw.pending} error={withdraw.error} ok={result ? `Withdrew ${fmt(result.totalNight)} NIGHT` : null} />
+        <ActionStatus pending={withdraw.pending} error={withdraw.error} ok={result ? `Withdrew ${fmt(result.totalNight)} USDMx` : null} />
       </div>
     </div>
   );

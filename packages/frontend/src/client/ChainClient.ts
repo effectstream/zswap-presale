@@ -92,9 +92,11 @@ async function clientExchange(totalToken: bigint, contractAddress?: string): Pro
   const totalNight = price * totalToken;
 
   // The persistent browser wallet (same seed across buys; TOKENX accumulates in it).
-  // It must already hold enough NIGHT — funded on demand via the Faucet tab.
+  // It must already hold enough USDMx — minted on demand via the Faucet tab.
+  const tokenswapAddress = ledger?.tokenswapAddress ?? "";
+  if (!tokenswapAddress) throw new Error("presale has no USDMx payment token configured");
   const wallet = await getWallet(cfg);
-  const res = await buildProveSubmitExchange(wallet, cfg, totalTokenBase, totalNight);
+  const res = await buildProveSubmitExchange(wallet, cfg, totalTokenBase, totalNight, tokenswapAddress);
   const held = await readHoldings(wallet, cfg.contractAddress).catch(() => ({ tokens: 0n }));
   return {
     ...res,
@@ -126,8 +128,10 @@ async function clientPostOffer(totalToken: bigint, contractAddress?: string): Pr
   const totalTokenBase = totalToken * scale;
   const totalNight = price * totalToken;
 
+  const tokenswapAddress = ledger?.tokenswapAddress ?? "";
+  if (!tokenswapAddress) throw new Error("presale has no USDMx payment token configured");
   const wallet = await getWallet(cfg);
-  const { provenTxHex, shieldedAddress } = await buildBuyerOffer(wallet, cfg, totalTokenBase, totalNight);
+  const { provenTxHex, shieldedAddress } = await buildBuyerOffer(wallet, cfg, totalTokenBase, totalNight, tokenswapAddress);
   const res = await fetch("/api/offers", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -167,7 +171,7 @@ export const presaleClient: PresaleClient = {
 
   // Multi-presale registry — same sync-node endpoints regardless of mode.
   listCampaigns: (signal) => listCampaigns(signal),
-  trackContract: (address) => trackContract(address),
+  trackContract: (address, wallet) => trackContract(address, wallet),
 
   /** Bring up a real local Midnight wallet (facade mode) on the configured network.
       Lazy-imports the heavy SDK so it never touches the harness/demo bundle. */

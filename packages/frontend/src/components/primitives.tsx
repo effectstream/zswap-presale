@@ -2,15 +2,16 @@
 // Coin · Progress · StatusBadge · Advanced disclosure · Modal · ConnIndicator · ActionStatus
 // plus small formatting helpers.
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { Campaign, CampaignStatus } from "../types";
 import { Icon } from "./icons";
 
 // ── token display metadata, derived from the real campaign ───────────────────
-// Our contract only stores a token NAME; the reference's rich token cards want a
-// ticker, tint and glyph too. Derive them deterministically from the name so the
-// coin looks stable across renders.
+// The contract stores both a token NAME and a SYMBOL on-chain. The reference's rich
+// token cards also want a tint + glyph, which we derive deterministically from the
+// name so the coin looks stable across renders. For older contracts that have no
+// on-chain symbol we fall back to a slug of the name.
 const TINTS = ["#5B2BE0", "#0E9F8B", "#C2410C", "#B0257E", "#1D4ED8", "#9333EA", "#0891B2", "#DC2626"];
 
 export interface TokenMeta {
@@ -22,9 +23,15 @@ export interface TokenMeta {
 
 export function tokenMeta(campaign: Campaign | null | undefined): TokenMeta {
   const named = campaign?.tokenName?.trim();
+  const sym = campaign?.tokenSymbol?.trim();
   const name = named || "Token";
-  // Derive a ticker from a real name; with no name yet, show "TOKEN" (not a 4-char slice).
-  const ticker = named ? (named.replace(/[^A-Za-z0-9]/g, "").slice(0, 4) || "TKN").toUpperCase() : "TOKEN";
+  // Prefer the on-chain SYMBOL; otherwise derive a ticker from the name (older contracts
+  // had no symbol), and with no name at all show "TOKEN".
+  const ticker = sym
+    ? sym.toUpperCase()
+    : named
+      ? (named.replace(/[^A-Za-z0-9]/g, "").slice(0, 4) || "TKN").toUpperCase()
+      : "TOKEN";
   let h = 0;
   for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) >>> 0;
   return { name, ticker, tint: TINTS[h % TINTS.length], glyph: name[0]?.toUpperCase() ?? "T" };
@@ -223,10 +230,97 @@ export function ActionStatus({ pending, error, ok }: { pending?: boolean; error?
   return null;
 }
 
+/**
+ * Click-to-copy inline text. Shows the FULL value by default (set `short` to truncate),
+ * copies it to the clipboard on click, and flashes "Copied". The full value is always what
+ * gets copied. Mirrors the diag-row copy affordance.
+ */
+export function CopyText({
+  value,
+  short,
+  head = 8,
+  tail = 6,
+  className,
+}: {
+  value: string;
+  short?: boolean;
+  head?: number;
+  tail?: number;
+  className?: string;
+}) {
+  const [copied, setCopied] = useState(false);
+  const copy = async () => {
+    if (!value) return;
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1200);
+    } catch {
+      /* clipboard unavailable (insecure context) — no-op */
+    }
+  };
+  return (
+    <button
+      type="button"
+      className={`copytext${className ? ` ${className}` : ""}`}
+      onClick={() => void copy()}
+      title={copied ? "Copied!" : `${value} — click to copy`}
+    >
+      <Mono>{short ? shortHash(value, head, tail) : value}</Mono>
+      {copied ? <span className="copytext__done">Copied</span> : <Icon.copy className="copytext__icon" />}
+    </button>
+  );
+}
+
 // ── formatting helpers ────────────────────────────────────────────────────────
 export function fmt(n: number, digits = 0): string {
   if (!Number.isFinite(n)) return "0";
   return n.toLocaleString(undefined, { maximumFractionDigits: digits });
+}
+
+/**
+ * Convert a RAW on-chain amount (base units) to a human FULL-token value and format it.
+ * On-chain token amounts are integers in base units where 1 full token = 10^decimals base
+ * units; a holding of "100 GATE" is stored as 10,000,000,000 when decimals = 8. This is the
+ * single source of truth for that conversion — use it (or <TokenAmount>) EVERYWHERE a raw
+ * balance is shown so base units never leak into the UI. `decimals <= 0` means the amount is
+ * already whole units (e.g. NIGHT/USDMx in this app), so it passes through unchanged.
+ */
+export function formatUnits(raw: bigint | number, decimals = 0, digits = 0): string {
+  if (decimals <= 0) return fmt(typeof raw === "bigint" ? Number(raw) : raw, digits);
+  if (typeof raw === "bigint") {
+    const base = 10n ** BigInt(decimals);
+    // Split whole/fractional in bigint space so large balances don't lose precision.
+    return fmt(Number(raw / base) + Number(raw % base) / Number(base), digits);
+  }
+  return fmt(raw / 10 ** decimals, digits);
+}
+
+/**
+ * Render a raw base-unit token amount as full tokens (via formatUnits), optionally with a
+ * symbol. The canonical way to display any on-chain token value.
+ */
+export function TokenAmount({
+  value,
+  decimals = 0,
+  symbol,
+  digits = 0,
+  className,
+  style,
+}: {
+  value: bigint | number;
+  decimals?: number;
+  symbol?: string;
+  digits?: number;
+  className?: string;
+  style?: CSSProperties;
+}) {
+  return (
+    <span className={`zs-num${className ? ` ${className}` : ""}`} style={style}>
+      {formatUnits(value, decimals, digits)}
+      {symbol ? ` ${symbol}` : ""}
+    </span>
+  );
 }
 
 export function shortHash(s: string | null | undefined, head = 8, tail = 6): string {

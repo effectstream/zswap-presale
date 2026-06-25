@@ -105,6 +105,7 @@ function normalizeState(raw: any): HarnessState {
         cancelCount: num(c.cancelCount),
         nightMode: nightModeCode(c.nightMode),
         tokenName: optName(c.tokenName),
+        tokenSymbol: optName(c.tokenSymbol),
         vaultValue: num(c.vaultValue),
       }
     : null;

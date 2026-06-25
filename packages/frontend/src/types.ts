@@ -29,8 +29,10 @@ export interface Campaign {
   cancelCount: number;
   /** 0=locked (NIGHT never leaves) · 1=released (owner withdraws after lock). */
   nightMode: NightMode;
-  /** Human-readable name of the issued token (e.g. "Batata"). Optional — falls back to "TOKENX". */
+  /** Human-readable NAME of the issued token (e.g. "Gate Token"). Optional — falls back to "TOKENX". */
   tokenName?: string;
+  /** Short SYMBOL / ticker of the issued token (e.g. "GATE"). Optional — derived from the name if empty. */
+  tokenSymbol?: string;
   /** NIGHT currently held by the vault. */
   vaultValue: number;
 }
@@ -110,8 +112,10 @@ export interface DeployBody {
   target?: number;
   /** true → released (owner can withdraw); false/undefined → locked. */
   nightReleased?: boolean;
-  /** Optional name for the issued token; ignored if not yet supported. */
+  /** Optional NAME for the issued token; ignored if not yet supported. */
   tokenName?: string;
+  /** Optional SYMBOL / ticker for the issued token; derived from the name if omitted. */
+  tokenSymbol?: string;
 }
 export interface DeployResult {
   contractAddress: string;

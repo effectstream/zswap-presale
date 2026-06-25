@@ -14,6 +14,8 @@ const SYNC_BASE = "/sync";
 export interface TrackedCampaign extends Campaign {
   contractAddress: string;
   label?: string;
+  /** The connected wallet that registered/deployed this contract (for "presales you deployed"). */
+  deployer?: string;
 }
 
 function num(v: unknown): number {
@@ -39,12 +41,14 @@ function nightModeCode(v: unknown): NightMode {
 export function mapTrackedCampaign(row: Record<string, unknown> | null | undefined): TrackedCampaign | null {
   if (!row || typeof row.contract_address !== "string") return null;
   const name = typeof row.token_name === "string" && row.token_name.trim() !== "" ? row.token_name : undefined;
+  const symbol = typeof row.token_symbol === "string" && row.token_symbol.trim() !== "" ? row.token_symbol : undefined;
   // On-chain token counts are BASE units; normalize to FULL tokens (÷ 10^decimals). See mapCampaign.
   const decimals = num(row.decimals ?? 8);
   const scale = 10 ** decimals;
   return {
     contractAddress: row.contract_address,
     label: typeof row.label === "string" ? row.label : undefined,
+    deployer: typeof row.deployer === "string" && row.deployer.trim() !== "" ? row.deployer : undefined,
     price: num(row.price),
     decimals,
     targetTokens: num(row.target_tokens) / scale,
@@ -56,6 +60,7 @@ export function mapTrackedCampaign(row: Record<string, unknown> | null | undefin
     cancelCount: num(row.cancel_count),
     nightMode: nightModeCode(row.night_mode),
     tokenName: name,
+    tokenSymbol: symbol,
     vaultValue: num(row.vault_value),
   };
 }
@@ -73,11 +78,13 @@ export async function listCampaigns(signal?: AbortSignal): Promise<TrackedCampai
  * on-chain ledger (a non-presale / undeployed address → 400 INVALID_CONTRACT). On
  * failure we throw a human-readable reason so the form can show it inline.
  */
-export async function trackContract(address: string): Promise<TrackedCampaign> {
+export async function trackContract(address: string, wallet?: string): Promise<TrackedCampaign> {
   const res = await fetch(`${SYNC_BASE}/api/contracts`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Accept: "application/json" },
-    body: JSON.stringify({ address }),
+    // `wallet` (the connected browser wallet) is stored as the deployer so "My Presales"
+    // can show the presales this wallet created.
+    body: JSON.stringify({ address, wallet }),
   });
   const text = await res.text();
   if (!res.ok) {

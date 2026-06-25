@@ -1,4 +1,4 @@
-// Browser-side TOKENX faucet/swap client. The operator deploys the singleton swap
+// Browser-side USDMx faucet/swap client. The operator deploys the singleton swap
 // contract and serves its address at /api/tokenswap/config; here we connect the
 // persistent wallet to it and run the four ops, each of which builds + proves in the
 // wallet and submits via the balancer (which pays DUST).
@@ -33,7 +33,7 @@ export async function tokenswapConfig(): Promise<MidnightConfig> {
   return cachedCfg;
 }
 
-/** The TOKENX swap contract address (for holdings/explorer links). */
+/** The USDMx swap contract address (for holdings/explorer links). */
 export async function tokenswapAddress(): Promise<string> {
   return (await tokenswapConfig()).contractAddress;
 }
@@ -43,21 +43,21 @@ async function run<T>(fn: (m: typeof import("@midnight-preorder/engine/browser")
   return fn(mod);
 }
 
-/** Mint shielded (private) TOKENX to the connected wallet. */
+/** Mint shielded (private) USDMx to the connected wallet. */
 export async function mintShielded(amount: bigint): Promise<{ txHash: string }> {
   const cfg = await tokenswapConfig();
   const wallet = await getWallet(cfg);
   return run((m) => m.swapMintShielded(wallet, cfg as any, amount));
 }
 
-/** Mint unshielded (public) TOKENX to the connected wallet. */
+/** Mint unshielded (public) USDMx to the connected wallet. */
 export async function mintUnshielded(amount: bigint): Promise<{ txHash: string }> {
   const cfg = await tokenswapConfig();
   const wallet = await getWallet(cfg);
   return run((m) => m.swapMintUnshielded(wallet, cfg as any, amount));
 }
 
-/** Shield step 1: deposit unshielded TOKENX under a fresh secret. Returns the secret to
+/** Shield step 1: deposit unshielded USDMx under a fresh secret. Returns the secret to
     pass to claimShield. */
 export async function depositForShield(amount: bigint): Promise<{ txHash: string; secret: string }> {
   const cfg = await tokenswapConfig();
@@ -65,14 +65,14 @@ export async function depositForShield(amount: bigint): Promise<{ txHash: string
   return run((m) => m.swapDepositForShield(wallet, cfg as any, amount));
 }
 
-/** Shield step 2: reveal the secret → mint the escrowed shielded TOKENX. */
+/** Shield step 2: reveal the secret → mint the escrowed shielded USDMx. */
 export async function claimShield(secret: string): Promise<{ txHash: string }> {
   const cfg = await tokenswapConfig();
   const wallet = await getWallet(cfg);
   return run((m) => m.swapClaimShield(wallet, cfg as any, secret));
 }
 
-/** Convert shielded TOKENX → unshielded (deposit shielded, receive unshielded). */
+/** Convert shielded USDMx → unshielded (deposit shielded, receive unshielded). */
 export async function unshield(amount: bigint): Promise<{ txHash: string; imbalances: { token: string } }> {
   const cfg = await tokenswapConfig();
   const wallet = await getWallet(cfg);

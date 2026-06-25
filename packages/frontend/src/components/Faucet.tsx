@@ -1,17 +1,8 @@
 import { useState, type CSSProperties } from "react";
 import { useWallet } from "../client/WalletContext";
-import { faucetFund, holdingsFor } from "../client/walletStore";
 import * as swap from "../client/tokenswapClient";
 import { Icon } from "./icons";
-import { Mono, fmt, shortHash } from "./primitives";
-
-// Public Midnight faucets for the test networks (keyed by networkId).
-const PUBLIC_FAUCETS: Record<string, { label: string; url: string }> = {
-  preprod: { label: "Pre-prod", url: "https://faucet.preprod.midnight.network/" },
-  preview: { label: "Preview", url: "https://faucet.preview.midnight.network/" },
-};
-
-const FAUCET_NIGHT = 1000n;
+import { Mono, shortHash } from "./primitives";
 
 type SwapOp = "mintShielded" | "mintUnshielded" | "deposit" | "claim" | "unshield";
 
@@ -20,11 +11,11 @@ type SwapOp = "mintShielded" | "mintUnshielded" | "deposit" | "claim" | "unshiel
 // Directions match the contract: deposit→claim is UNSHIELDED→SHIELDED (receiveUnshielded
 // then mintShielded); unshield is SHIELDED→UNSHIELDED (receiveShielded then mintUnshielded).
 const ACTIONS: Record<SwapOp, { label: string; desc: string; fee: "free" | "dust" }> = {
-  mintShielded: { label: "Mint Shielded TOKENX", desc: "Create 1,000 private TOKENX (a ZSwap coin only you can see) in your wallet.", fee: "free" },
-  mintUnshielded: { label: "Mint Unshielded TOKENX", desc: "Create 1,000 public TOKENX (an on-chain UTXO anyone can see) in your wallet.", fee: "free" },
-  deposit: { label: "① Deposit", desc: "Lock 1,000 of your public TOKENX in the contract under a secret. Needs public TOKENX first (Mint Unshielded TOKENX).", fee: "dust" },
-  claim: { label: "② Claim", desc: "Reveal that secret to receive the 1,000 back as private TOKENX.", fee: "free" },
-  unshield: { label: "Unshield", desc: "Spend a private TOKENX coin to receive 1,000 public (UTXO) TOKENX.", fee: "free" },
+  mintShielded: { label: "Mint Shielded USDMx", desc: "Create 1,000 private USDMx (a ZSwap coin only you can see) in your wallet.", fee: "free" },
+  mintUnshielded: { label: "Mint Unshielded USDMx", desc: "Create 1,000 public USDMx (an on-chain UTXO anyone can see) in your wallet.", fee: "free" },
+  deposit: { label: "① Deposit", desc: "Lock 1,000 of your public USDMx in the contract under a secret. Needs public USDMx first (Mint Unshielded USDMx).", fee: "dust" },
+  claim: { label: "② Claim", desc: "Reveal that secret to receive the 1,000 back as private USDMx.", fee: "free" },
+  unshield: { label: "Unshield", desc: "Spend a private USDMx coin to receive 1,000 public (UTXO) USDMx.", fee: "free" },
 };
 
 // Fixed swap amount (base units) — not user-editable in the faucet UI.
@@ -58,7 +49,7 @@ function FeeBadge({ fee }: { fee: "free" | "dust" }) {
 }
 
 /**
- * TOKENX swap faucet — its OWN card, shown on undeployed/preview/preprod (not mainnet).
+ * USDMx swap faucet — its OWN card, shown on undeployed/preview/preprod (not mainnet).
  * The connected wallet builds + proves each tx; the balancer pays DUST (except the shield
  * deposit, which self-submits). Shielding is a 2-step escrow: deposit (unshielded in, under
  * a secret) → claim (reveal secret, shielded out). The secret is held here for the claim.
@@ -89,7 +80,7 @@ function TokenSwapFaucet({ connected }: { connected: boolean }) {
         setMsg("claim: building + proving, submitting via balancer…");
         const res = await swap.claimShield(secret);
         setSecret(null);
-        setMsg(`claim ✓ — minted escrowed shielded TOKENX · tx ${shortHash(res.txHash, 10, 6)}`);
+        setMsg(`claim ✓ — minted escrowed shielded USDMx · tx ${shortHash(res.txHash, 10, 6)}`);
         return;
       }
       if (op === "deposit") {
@@ -153,13 +144,13 @@ function TokenSwapFaucet({ connected }: { connected: boolean }) {
   };
 
   return (
-    <section className="zs-card pcard" style={{ marginTop: 16 }}>
+    <section className="zs-card pcard">
       <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 4 }}>
         <Icon.spark style={{ color: "var(--accent)" }} />
-        <span className="pcard__name" style={{ fontSize: 17 }}>TOKENX swap</span>
+        <span className="pcard__name" style={{ fontSize: 17 }}>USDMx swap</span>
       </div>
       <p className="pcard__desc" style={{ margin: "6px 0 14px" }}>
-        Mint <b>shielded</b> (private) or <b>unshielded</b> (public) TOKENX, and swap between
+        Mint <b>shielded</b> (private) or <b>unshielded</b> (public) USDMx, and swap between
         them. Your wallet builds + proves each transaction. Actions tagged <b>FREE</b> are
         paid by the backend; <b>NEEDS DUST</b> ones self-submit (the operator funds the DUST).
       </p>
@@ -184,15 +175,15 @@ function TokenSwapFaucet({ connected }: { connected: boolean }) {
 
         {/* Swap UNSHIELDED → SHIELDED: 2-step escrow (deposit then claim). */}
         <div style={GROUP_BOX}>
-          <div className="zs-field-label">Swap Unshielded → Shielded TOKENX</div>
-          <p className="note" style={{ margin: "0 0 4px" }}>Deposit your public TOKENX, then claim it back as private.</p>
+          <div className="zs-field-label">Swap Unshielded → Shielded USDMx</div>
+          <p className="note" style={{ margin: "0 0 4px" }}>Deposit your public USDMx, then claim it back as private.</p>
           {renderOp("deposit")}
           {renderOp("claim")}
         </div>
 
         {/* Swap SHIELDED → UNSHIELDED: single step. */}
         <div style={GROUP_BOX}>
-          <div className="zs-field-label">Swap Shielded → Unshielded TOKENX</div>
+          <div className="zs-field-label">Swap Shielded → Unshielded USDMx</div>
           {renderOp("unshield")}
         </div>
       </div>
@@ -205,102 +196,14 @@ function TokenSwapFaucet({ connected }: { connected: boolean }) {
 }
 
 /**
- * Faucet section — where buyers get NIGHT, shown per network:
- *   - undeployed: a working dev faucet (the operator funds the connected wallet).
- *   - preprod / preview: a link to the matching public Midnight faucet.
- *   - mainnet: nothing (the header tab is hidden too).
+ * Faucet section. The presale is paid in shielded USDMx, so the USDMx swap faucet is the
+ * only faucet — and it ALWAYS shows (even with no wallet connected; clicking an action then
+ * prompts a connect). The Faucet tab is already hidden on mainnet (App.tsx), so no per-network
+ * gate is needed here. (NIGHT is still used for DUST under the hood, but the balancer / operator
+ * cover it, so there's no buyer-facing "Get NIGHT" step anymore.)
  */
 export function Faucet() {
   const w = useWallet();
-  const net = w.networkId;
-  const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState<string | null>(null);
-  const [err, setErr] = useState<string | null>(null);
-
-  async function fund() {
-    setBusy(true);
-    setErr(null);
-    setMsg(null);
-    try {
-      await faucetFund(FAUCET_NIGHT);
-      setMsg(`Sent ${fmt(Number(FAUCET_NIGHT))} NIGHT — syncing to your wallet…`);
-      // best-effort balance read once it lands
-      setTimeout(() => {
-        holdingsFor("")
-          .then((h) => setMsg(`Funded — wallet balance ~${fmt(Number(h.night))} NIGHT`))
-          .catch(() => {});
-      }, 6000);
-    } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusy(false);
-    }
-  }
-
   const connected = w.status === "connected" && !!w.address;
-  // TOKENX swap is its OWN card on every non-mainnet network; "Get NIGHT" is undeployed-only.
-  const showSwap = !!net && net !== "mainnet";
-
-  return (
-    <>
-    <section className="zs-card pcard">
-      <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 4 }}>
-        <Icon.spark style={{ color: "var(--accent)" }} />
-        <span className="pcard__name" style={{ fontSize: 17 }}>Get NIGHT</span>
-      </div>
-      <p className="pcard__desc" style={{ margin: "6px 0 14px" }}>
-        Buying a presale spends shielded <b>NIGHT</b>
-        {net ? <> — this node is on <b>{net}</b>.</> : "."}
-      </p>
-
-      {/* The wallet to fund */}
-      {connected ? (
-        <div className="diag" style={{ marginBottom: 14 }}>
-          <div className="diag__row">
-            <span className="diag__label">Your wallet</span>
-            <Mono title={w.address ?? undefined}>{shortHash(w.address, 12, 6)}</Mono>
-          </div>
-        </div>
-      ) : (
-        <div className="note" style={{ marginBottom: 14 }}>
-          Connect a wallet first (top-right) — that's the address you'll fund.
-        </div>
-      )}
-
-      {net === "undeployed" ? (
-        <>
-          <div className="zs-field-label" style={{ marginBottom: 8 }}>Dev faucet</div>
-          <div className="form__actions">
-            <button type="button" className="zs-btn zs-btn--primary zs-btn--sm" onClick={() => void fund()} disabled={busy || !connected}>
-              {busy ? "Funding…" : `Fund my wallet · ${fmt(Number(FAUCET_NIGHT))} NIGHT`}
-            </button>
-          </div>
-          <p className="note" style={{ marginTop: 10 }}>
-            On the local <b>undeployed</b> network the operator funds your wallet directly. Top up here,
-            then buy from the Explore tab — purchases spend your wallet's NIGHT (with change).
-          </p>
-        </>
-      ) : net && PUBLIC_FAUCETS[net] ? (
-        <>
-          <div className="zs-field-label" style={{ marginBottom: 8 }}>{PUBLIC_FAUCETS[net].label} faucet</div>
-          <div className="form__actions">
-            <a className="zs-btn zs-btn--primary zs-btn--sm" href={PUBLIC_FAUCETS[net].url} target="_blank" rel="noopener noreferrer">
-              Open {PUBLIC_FAUCETS[net].label} faucet ↗
-            </a>
-          </div>
-          <p className="note" style={{ marginTop: 10 }}>
-            Request NIGHT to your wallet address{connected ? " (above)" : ""}, then come back and buy from the Explore tab.
-          </p>
-        </>
-      ) : (
-        <p className="note">No faucet for this network.</p>
-      )}
-
-      {msg ? <div className="action-status action-status--ok" style={{ marginTop: 10 }}>{msg}</div> : null}
-      {err ? <div className="buy__err" style={{ marginTop: 10 }}>{err}</div> : null}
-    </section>
-
-    {showSwap ? <TokenSwapFaucet connected={connected} /> : null}
-    </>
-  );
+  return <TokenSwapFaucet connected={connected} />;
 }

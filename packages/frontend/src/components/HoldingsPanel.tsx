@@ -3,7 +3,7 @@ import { usePresaleClient } from "../client/context";
 import { useWallet } from "../client/WalletContext";
 import { myHoldings } from "../client/walletStore";
 import type { TrackedCampaign } from "../client/syncApi";
-import { Coin, fmt, Mono, shortHash, tokenMeta } from "./primitives";
+import { Coin, Mono, shortHash, TokenAmount, tokenMeta } from "./primitives";
 
 /**
  * "Your holdings" — the connected wallet's on-chain TOKENX balance across every
@@ -61,9 +61,13 @@ export function HoldingsPanel() {
                   <Coin meta={meta} size="sm" /> {meta.name}{" "}
                   <Mono title={c.contractAddress}>{shortHash(c.contractAddress, 6, 4)}</Mono>
                 </span>
-                <span className="ss__amt zs-num" style={{ color: "var(--accent)" }}>
-                  {fmt(Number(tokens[c.contractAddress]))} {meta.ticker}
-                </span>
+                <TokenAmount
+                  className="ss__amt"
+                  style={{ color: "var(--accent)" }}
+                  value={tokens[c.contractAddress] ?? 0n}
+                  decimals={c.decimals}
+                  symbol={meta.ticker}
+                />
               </div>
             );
           })}

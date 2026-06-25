@@ -1,7 +1,66 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useWallet } from "../client/WalletContext";
+import { listCampaigns } from "../client/syncApi";
+import { myHoldings } from "../client/walletStore";
+import { tokenswapAddress } from "../client/tokenswapClient";
 import { Icon } from "./icons";
-import { Mono, shortHash } from "./primitives";
+import { Mono, shortHash, TokenAmount, tokenMeta } from "./primitives";
+
+/** Connected-wallet balances shown in the dropdown: NIGHT, USDMx (the payment token), and
+    any held presale tokens. Fetched once when the menu opens (reuses myHoldings — USDMx is
+    just the tokenswap address's tokenXColor). Best-effort: shows what it can, ignores errors. */
+function WalletBalances() {
+  const [rows, setRows] = useState<{ label: string; sub?: string; amount: bigint; decimals: number }[] | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const [tsAddr, campaigns] = await Promise.all([
+          tokenswapAddress().catch(() => ""),
+          listCampaigns().catch(() => []),
+        ]);
+        const addrs = [tsAddr, ...campaigns.map((c) => c.contractAddress)].filter(Boolean);
+        const h = await myHoldings(addrs);
+        if (cancelled) return;
+        // NIGHT + USDMx are whole units in this app (decimals 0). Presale tokens are stored in
+        // BASE units, so each row carries the campaign's decimals → TokenAmount divides correctly.
+        const out: { label: string; sub?: string; amount: bigint; decimals: number }[] = [
+          { label: "NIGHT", amount: h.night, decimals: 0 },
+          { label: "USDMx", amount: tsAddr ? h.tokens[tsAddr] ?? 0n : 0n, decimals: 0 },
+        ];
+        for (const c of campaigns) {
+          const amt = h.tokens[c.contractAddress] ?? 0n;
+          if (amt > 0n)
+            out.push({ label: tokenMeta(c).ticker, sub: shortHash(c.contractAddress, 5, 4), amount: amt, decimals: c.decimals });
+        }
+        setRows(out);
+      } catch {
+        if (!cancelled) setRows([]);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  return (
+    <div style={{ padding: "8px 12px", borderBottom: "1px solid var(--line-2)" }}>
+      {rows === null ? (
+        <div className="wallet__note" style={{ margin: 0 }}>Loading balances…</div>
+      ) : (
+        rows.map((r, i) => (
+          <div key={i} style={{ display: "flex", justifyContent: "space-between", gap: 12, fontSize: 13, padding: "2px 0" }}>
+            <span style={{ color: "var(--ink-2)" }}>
+              {r.label}
+              {r.sub ? <span style={{ opacity: 0.55 }}> · {r.sub}</span> : null}
+            </span>
+            <TokenAmount value={r.amount} decimals={r.decimals} style={{ fontWeight: 600 }} />
+          </div>
+        ))
+      )}
+    </div>
+  );
+}
 
 /**
  * Header wallet-connect control. Disconnected → a "Connect wallet" menu (a local
@@ -31,6 +90,7 @@ export function WalletButton() {
         {open ? (
           <div className="wallet__menu" onMouseLeave={() => setOpen(false)}>
             <div className="wallet__head">Local wallet{w.networkId ? ` · ${w.networkId}` : ""}</div>
+            <WalletBalances />
             <button
               type="button"
               className="wallet__item"

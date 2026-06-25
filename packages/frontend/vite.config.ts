@@ -27,7 +27,7 @@ const proxy = {
 // <origin>/zkir/*, so serve those dirs (dev middleware) and emit them into the
 // build. Keeps the contract package as the single source of the artifacts.
 const MANAGED = resolve(__dirname, "../contracts-midnight/contract-preorder/src/managed");
-// The tokenswap (TOKENX faucet) contract ships its own ZK keys; its circuit names
+// The tokenswap (USDMx faucet) contract ships its own ZK keys; its circuit names
 // (mintShielded/mintUnshielded/shield/unshield) don't collide with the presale's, so
 // both managed dirs are searched for a requested artifact.
 const MANAGED_TOKENSWAP = resolve(__dirname, "../contracts-midnight/contract-tokenswap/src/managed");

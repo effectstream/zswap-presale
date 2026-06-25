@@ -482,6 +482,26 @@ h1, h2, h3, p { margin: 0; }
 .diag__copyicon { color: var(--ink-3); flex: 0 0 auto; }
 .diag__copy:hover .diag__copyicon { color: var(--accent); }
 .diag__copied { font-family: var(--font-ui); font-size: 11px; font-weight: 700; color: var(--pos); }
+
+/* "Presales you deployed" rows (My Presales). */
+.mydep__row { display: flex; align-items: flex-start; gap: 10px; padding: 12px 0; border-top: 1px solid var(--line); }
+.mydep__row:first-child { border-top: none; }
+.mydep__main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.mydep__top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.mydep__view { flex: 0 0 auto; align-self: center; }
+
+/* Inline click-to-copy text (e.g. a full contract address in a status line). */
+.copytext {
+  display: inline-flex; align-items: center; gap: 6px; vertical-align: bottom;
+  max-width: 100%; border: none; background: none; font: inherit; color: inherit;
+  padding: 1px 4px; border-radius: var(--r-chip); cursor: pointer; text-align: left;
+  transition: background .15s, color .15s;
+}
+.copytext:hover { background: var(--surface-2); color: var(--accent); }
+.copytext .mono { word-break: break-all; }
+.copytext__icon { color: var(--ink-3); flex: 0 0 auto; }
+.copytext:hover .copytext__icon { color: var(--accent); }
+.copytext__done { font-family: var(--font-ui); font-size: 11px; font-weight: 700; color: var(--pos); flex: 0 0 auto; }
 .dust { font-size: 11px; font-weight: 700; font-family: var(--font-mono); }
 .dust--ok { color: var(--pos); }
 .dust--off { color: var(--ink-4); }
@@ -527,6 +547,38 @@ h1, h2, h3, p { margin: 0; }
 .explore__detail { min-width: 0; }
 /* prepurchase block merged into the detail card */
 .pcard__buy { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line); }
+
+/* ---- sold-out (100% raised): diagonal red corner ribbon ----- */
+/* The card clips the rotated strip to its rounded corner; tooltips/modals are portaled
+   to <body>, so overflow:hidden here never clips them. */
+.pcard--soldout { position: relative; overflow: hidden; }
+.soldout-ribbon {
+  position: absolute;
+  top: 28px;
+  right: -54px;
+  width: 210px;
+  transform: rotate(45deg);
+  background: linear-gradient(180deg, #ff5a5a, #c41f1f);
+  color: #fff;
+  text-align: center;
+  font-weight: 800;
+  font-size: 13px;
+  letter-spacing: .18em;
+  text-transform: uppercase;
+  padding: 8px 0;
+  box-shadow: 0 4px 12px rgba(196, 31, 31, .38);
+  pointer-events: none;
+  z-index: 5;
+}
+.soldout-note {
+  margin-top: 16px;
+  padding: 16px;
+  border-top: 1px solid var(--line);
+  text-align: center;
+  font-size: 13.5px;
+  color: var(--ink-2);
+}
+.soldout-note b { color: #c41f1f; }
 
 /* ---- wallet connect (header) -------------------------------- */
 .wallet { position: relative; display: inline-flex; }

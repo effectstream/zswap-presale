@@ -1,10 +1,11 @@
 import { useCallback, useState } from "react";
 import { usePresaleClient } from "../client/context";
+import { useWallet } from "../client/WalletContext";
 import { useAction } from "../hooks/useAction";
 import type { DeployBody, DeployResult, HarnessState } from "../types";
 import { Icon } from "./icons";
 import { ChainDetails, WithdrawControl } from "./PresaleCard";
-import { ActionStatus, Mono, shortHash } from "./primitives";
+import { ActionStatus, CopyText } from "./primitives";
 
 const sleep = (ms: number) => new Promise<void>((res) => setTimeout(res, ms));
 
@@ -22,8 +23,13 @@ export function DeployPresale({ state, refresh }: { state: HarnessState | null; 
   const [target, setTarget] = useState(10_000);
   const [nightReleased, setNightReleased] = useState(true);
   const [tokenName, setTokenName] = useState("");
+  const [tokenSymbol, setTokenSymbol] = useState("");
   const [tracked, setTracked] = useState<boolean | null>(null);
   const client = usePresaleClient();
+  const wallet = useWallet();
+  // The connected browser wallet is recorded as the deployer so this presale shows under
+  // "Presales you deployed" in My Presales (empty when deploying without a wallet connected).
+  const deployerAddr = wallet.status === "connected" ? wallet.address ?? undefined : undefined;
 
   // Deploy, then auto-register the new contract with the sync-node so it persists in
   // Explore (the active-contract union only surfaces the *current* sale; tracking adds
@@ -37,7 +43,7 @@ export function DeployPresale({ state, refresh }: { state: HarnessState | null; 
       if (addr) {
         for (let i = 0; i < 5; i++) {
           try {
-            await client.trackContract(addr);
+            await client.trackContract(addr, deployerAddr);
             setTracked(true);
             break;
           } catch {
@@ -48,7 +54,7 @@ export function DeployPresale({ state, refresh }: { state: HarnessState | null; 
       }
       return result;
     },
-    [client],
+    [client, deployerAddr],
   );
   const deploy = useAction(deployAndTrack, refresh);
 
@@ -68,6 +74,7 @@ export function DeployPresale({ state, refresh }: { state: HarnessState | null; 
       cancelCount: 0,
       nightMode: nightReleased ? 1 : 0,
       tokenName: tokenName.trim() || undefined,
+      tokenSymbol: tokenSymbol.trim() || undefined,
       vaultValue: 0,
     },
     wallets: [],
@@ -89,7 +96,7 @@ export function DeployPresale({ state, refresh }: { state: HarnessState | null; 
       {open ? (
         <>
           <p className="pcard__desc" style={{ margin: "12px 0 14px" }}>
-            Launch a fixed-price, shielded sale on Midnight — set the price, supply, NIGHT mode and token name.
+            Launch a fixed-price, shielded sale on Midnight — set the price, supply, USDMx mode, token name and symbol.
             {deployed ? " Deploying replaces the current on-chain sale." : ""}
           </p>
 
@@ -98,21 +105,33 @@ export function DeployPresale({ state, refresh }: { state: HarnessState | null; 
         onSubmit={(e) => {
           e.preventDefault();
           if (!tokenName.trim()) return;
-          void deploy.run({ price, target, nightReleased, tokenName: tokenName.trim() });
+          // A connected wallet is required — it's stored as the presale's deployer. Without
+          // it the track endpoint rejects the contract, so block here + prompt to connect.
+          if (!deployerAddr) {
+            wallet.setConnectPromptOpen(true);
+            return;
+          }
+          void deploy.run({
+            price,
+            target,
+            nightReleased,
+            tokenName: tokenName.trim(),
+            tokenSymbol: tokenSymbol.trim() || undefined,
+          });
         }}
       >
         <div className="form__row">
           <label className="form__grow">
-            NIGHT mode
+            USDMx mode
             <select value={nightReleased ? "released" : "locked"} onChange={(e) => setNightReleased(e.target.value === "released")}>
-              <option value="released">Unlocked — NIGHT is released to the owner when the sale reaches 100%</option>
-              <option value="locked">Locked — NIGHT stays permanently in the vault</option>
+              <option value="released">Unlocked — USDMx is released to the owner when the sale reaches 100%</option>
+              <option value="locked">Locked — USDMx stays permanently in the vault</option>
             </select>
           </label>
         </div>
         <div className="form__row">
           <label>
-            Price (NIGHT / full token)
+            Price (USDMx / full token)
             <input type="number" min={1} value={price} onChange={(e) => setPrice(+e.target.value)} />
           </label>
           <label>
@@ -127,7 +146,17 @@ export function DeployPresale({ state, refresh }: { state: HarnessState | null; 
         <div className="form__row">
           <label className="form__grow">
             Token name (required)
-            <input type="text" value={tokenName} placeholder="Name your token" required onChange={(e) => setTokenName(e.target.value)} />
+            <input type="text" value={tokenName} placeholder="e.g. Gate Token" required onChange={(e) => setTokenName(e.target.value)} />
+          </label>
+          <label>
+            Symbol
+            <input
+              type="text"
+              value={tokenSymbol}
+              placeholder="e.g. GATE"
+              maxLength={12}
+              onChange={(e) => setTokenSymbol(e.target.value.toUpperCase())}
+            />
           </label>
         </div>
 
@@ -153,7 +182,7 @@ export function DeployPresale({ state, refresh }: { state: HarnessState | null; 
                   {deploy.result.contractAddress ? (
                     <>
                       {" · "}
-                      <Mono title={deploy.result.contractAddress}>{shortHash(deploy.result.contractAddress, 8, 6)}</Mono>
+                      <CopyText value={deploy.result.contractAddress} />
                     </>
                   ) : null}
                 </>
@@ -161,6 +190,11 @@ export function DeployPresale({ state, refresh }: { state: HarnessState | null; 
             }
           />
         </div>
+        {!deployerAddr ? (
+          <p className="note" style={{ marginTop: 8 }}>
+            Connect your wallet (top-right) to deploy — it’s recorded as the presale’s deployer.
+          </p>
+        ) : null}
           </form>
         </>
       ) : null}

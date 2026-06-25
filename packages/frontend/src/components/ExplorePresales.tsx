@@ -23,14 +23,22 @@ const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 export function ExplorePresales({
   globalState,
   refreshGlobal,
+  selectAddress,
 }: {
   globalState: HarnessState | null;
   refreshGlobal: () => void;
+  /** When set (e.g. "View" from My Presales), select this presale's detail. */
+  selectAddress?: string | null;
 }) {
   const client = usePresaleClient();
   const [campaigns, setCampaigns] = useState<TrackedCampaign[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const [listErr, setListErr] = useState<string | null>(null);
+
+  // Honor an external selection request (cross-tab "View" link).
+  useEffect(() => {
+    if (selectAddress) setSelected(selectAddress);
+  }, [selectAddress]);
 
   // Poll the registry so newly-deployed contracts (auto-tracked on deploy) appear.
   useEffect(() => {
@@ -193,6 +201,9 @@ function PresaleDetail({
   const sold = campaign.tokensSold;
   const remaining = Math.max(0, target - sold);
   const locked = campaign.status === 1;
+  // 100% raised: the full supply has sold (all USDMx is in). Stamp the card SOLD-OUT and
+  // drop the commit form — there's nothing left to buy.
+  const soldOut = target > 0 && sold >= target;
   // Buyers self-serve their own exchange in the browser when the sale is gate-free
   // (threshold 0) or already past 90%. Pre-90% gated sales settle via the operator
   // batch (the intermediary holds the secret), so the buyer can't transact directly.
@@ -247,7 +258,8 @@ function PresaleDetail({
   );
 
   return (
-    <section className="zs-card pcard">
+    <section className={`zs-card pcard${soldOut ? " pcard--soldout" : ""}`}>
+      {soldOut ? <div className="soldout-ribbon">Sold-out</div> : null}
       <div className="pcard__head">
         <Coin meta={meta} size="lg" />
         <div style={{ flex: 1, minWidth: 0 }}>
@@ -258,27 +270,29 @@ function PresaleDetail({
             <Mono title={campaign.contractAddress}>{shortHash(campaign.contractAddress, 10, 6)}</Mono>
           </span>
         </div>
-        <StatusBadge status={campaign.status} />
+        {/* The SOLD-OUT ribbon occupies the top-right corner and already conveys the locked
+            state, so drop the (now redundant) status badge to avoid overlapping it. */}
+        {soldOut ? null : <StatusBadge status={campaign.status} />}
       </div>
 
       <p className="pcard__desc">
-        A fixed-price, shielded {meta.name} sale on Midnight. {fmt(price)} NIGHT per {meta.ticker};{" "}
+        A fixed-price, shielded {meta.name} sale on Midnight. {fmt(price)} USDMx per {meta.ticker};{" "}
         {released
-          ? "the banked NIGHT is released to the owner once the sale reaches 100%."
-          : "the banked NIGHT stays locked in the contract forever."}
+          ? "the banked USDMx is released to the owner once the sale reaches 100%."
+          : "the banked USDMx stays locked in the contract forever."}
       </p>
 
       <div className="statgrid">
-        <Stat k="Token price" v={`${fmt(price)} NIGHT`} />
+        <Stat k="Token price" v={`${fmt(price)} USDMx`} />
         <Stat k="Total supply" v={`${fmt(target)} ${meta.ticker}`} />
-        <Stat k="Raised" v={`${fmt(campaign.nightReceived)} / ${fmt(target * price)} NIGHT`} />
+        <Stat k="Raised" v={`${fmt(campaign.nightReceived)} / ${fmt(target * price)} USDMx`} />
         <Stat
           k="Mode"
           v={released ? "Unlocked" : "Locked"}
           hint={
             released
-              ? "Unlocked: the owner can withdraw the raised NIGHT once the sale reaches 100%."
-              : "Locked: the raised NIGHT stays in the contract forever — it can never be withdrawn."
+              ? "Unlocked: the owner can withdraw the raised USDMx once the sale reaches 100%."
+              : "Locked: the raised USDMx stays in the contract forever — it can never be withdrawn."
           }
         />
       </div>
@@ -307,6 +321,12 @@ function PresaleDetail({
       ) : null}
 
       {/* ── prepurchase (merged into the detail panel) ── */}
+      {soldOut ? (
+        <div className="soldout-note">
+          This presale is <b>sold out</b> — all {fmt(target)} {meta.ticker} have been sold
+          ({fmt(target * price)} USDMx raised).
+        </div>
+      ) : (
       <div className="pcard__buy">
         <div className="buy__top">
           <div className="zs-field-label">Commit</div>
@@ -332,7 +352,7 @@ function PresaleDetail({
 
         <div className="buy__meta">
           <span className="buy__cost">
-            Cost · <b className={`zs-num${tooMany ? " is-bad" : ""}`}>{fmt(cost)} NIGHT</b>
+            Cost · <b className={`zs-num${tooMany ? " is-bad" : ""}`}>{fmt(cost)} USDMx</b>
           </span>
           <span className="zs-num" style={{ color: "var(--ink-3)" }}>
             {fmt(remaining)} of {fmt(target)} left
@@ -364,10 +384,11 @@ function PresaleDetail({
 
         <div className="buy__note">
           {!buyable
-            ? `Pre-90%: your NIGHT→${meta.ticker} offer is built + proved in your browser and committed to the operator — it settles automatically once the sale reaches 90% (the operator holds the intermediary secret; you never do).`
-            : `Your NIGHT→${meta.ticker} ZSwap is built, proved and submitted in your browser — it executes immediately.`}
+            ? `Pre-90%: your USDMx→${meta.ticker} offer is built + proved in your browser and committed to the operator — it settles automatically once the sale reaches 90% (the operator holds the intermediary secret; you never do).`
+            : `Your USDMx→${meta.ticker} ZSwap is built, proved and submitted in your browser — it executes immediately.`}
         </div>
       </div>
+      )}
 
       {/* Raw chain details + (for the active sale) the owner withdrawal, opened on demand
           in a popup so they overlay the page as "details" instead of expanding the card. */}
