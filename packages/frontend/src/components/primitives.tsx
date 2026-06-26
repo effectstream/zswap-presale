@@ -53,25 +53,41 @@ export function Progress({
   marker,
   markerLabel,
   unit = "tokens",
+  pending = 0,
 }: {
   value: number;
   max: number;
   marker?: number;
   markerLabel?: string;
   unit?: string;
+  /** Committed-but-not-yet-settled amount, drawn as an animated striped segment ON TOP of the
+      settled fill — shows what WILL happen once it settles, distinct from what's already on-chain. */
+  pending?: number;
 }) {
   const safeMax = max > 0 ? max : 0;
   const pct = safeMax > 0 ? Math.min(100, Math.round((value / safeMax) * 100)) : 0;
+  // The pending segment starts where the settled fill ends and is capped to the remaining track.
+  const pendingPct = safeMax > 0 && pending > 0 ? Math.min(100 - pct, (pending / safeMax) * 100) : 0;
   const markerPct = marker !== undefined && safeMax > 0 ? Math.min(100, Math.max(0, (marker / safeMax) * 100)) : null;
   const full = pct >= 100;
   return (
     <div>
       <div className="prog__track" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
         <div className={`prog__fill${full ? " prog__fill--full" : ""}`} style={{ width: `${pct}%` }} />
+        {pendingPct > 0 ? (
+          <div
+            className="prog__fill prog__fill--pending"
+            style={{ left: `${pct}%`, width: `${pendingPct}%` }}
+            title={`${fmt(pending)} ${unit} committed — settling`}
+          />
+        ) : null}
         {markerPct !== null ? <span className="prog__marker" style={{ left: `${markerPct}%` }} title={markerLabel} aria-hidden /> : null}
       </div>
       <div className="prog__legend">
-        <span className="zs-num">{fmt(value)} / {fmt(safeMax)} {unit}</span>
+        <span className="zs-num">
+          {fmt(value)}
+          {pending > 0 ? <span className="prog__pending-amt"> + {fmt(pending)} settling</span> : null} / {fmt(safeMax)} {unit}
+        </span>
         <span className="zs-num prog__pct" style={{ color: full ? "var(--pos)" : "var(--accent)" }}>{pct}%</span>
       </div>
     </div>

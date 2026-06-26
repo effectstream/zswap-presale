@@ -8,9 +8,12 @@
 
 import type { ConnectedWallet, MidnightConfig, CachedWalletState } from "@midnight-preorder/engine/browser";
 
-// The built-in wallet's secret seed is stored per-network under `midnight-js-<network>`, so
-// each network gets its own persistent shielded identity (and the key never leaks off-device).
+// Legacy: pre-mnemonic wallets stored a raw 32-byte hex seed under `midnight-js-<network>`.
 const seedKey = (network: string) => `midnight-js-${network}`;
+// The wallet's backup is now a 24-word BIP39 mnemonic, stored per-network. Its 32-byte entropy IS the
+// seed fed to HDWallet.fromSeed, so the SAME phrase loads the SAME wallet in any standards-compliant
+// Midnight wallet. Pre-mnemonic wallets are migrated to their equivalent phrase on connect.
+const mnemonicKey = (network: string) => `midnight-mnemonic-${network}`;
 // The SYNCED state (shielded chain-scan + dust) is cached per wallet+network so a refresh resumes
 // instead of re-scanning from genesis (the slow part of Midnight sync). Keyed by seed prefix so it
 // follows the specific wallet, like the batcher's dust-state file.
@@ -21,8 +24,27 @@ let connecting: Promise<ConnectedWallet> | null = null;
 // The network of the active/last connection — so getSeed() (used by the dev faucet) and
 // disconnect({forget}) target the right per-network key without threading cfg through.
 let activeNetwork: string | null = null;
+// The active wallet's backup phrase (so the wallet menu can reveal it). Set on connect.
+let activeMnemonic: string | null = null;
 
-function getSeedFor(network: string): string | null {
+function loadMnemonic(network: string): string | null {
+  try {
+    return localStorage.getItem(mnemonicKey(network));
+  } catch {
+    return null;
+  }
+}
+
+function saveMnemonic(network: string, mnemonic: string): void {
+  try {
+    localStorage.setItem(mnemonicKey(network), mnemonic);
+  } catch {
+    /* storage disabled — wallet still works for the session, just not persisted */
+  }
+}
+
+/** A pre-mnemonic wallet's raw hex seed (for one-time migration to its equivalent phrase). */
+function legacySeedFor(network: string): string | null {
   try {
     return localStorage.getItem(seedKey(network));
   } catch {
@@ -30,17 +52,9 @@ function getSeedFor(network: string): string | null {
   }
 }
 
-function saveSeedFor(network: string, seed: string): void {
-  try {
-    localStorage.setItem(seedKey(network), seed);
-  } catch {
-    /* storage disabled — wallet still works for the session, just not persisted */
-  }
-}
-
-/** The active network's stored seed (or null). Used by the dev faucet. */
+/** The active wallet's 32-byte seed (hex) — the connected wallet's seed. Used by the dev faucet. */
 export function getSeed(): string | null {
-  return activeNetwork ? getSeedFor(activeNetwork) : null;
+  return connected?.seed ?? null;
 }
 
 function loadCachedState(network: string, seed: string): CachedWalletState | undefined {
@@ -115,17 +129,33 @@ export function walletAddress(): string | null {
   return connected?.shieldedAddressBech32 ?? connected?.shieldedAddress ?? null;
 }
 
+/**
+ * Full detail for the wallet menu: the three on-chain addresses (shielded / unshielded / dust) plus
+ * the 24-word recovery MNEMONIC. The phrase is the backup the wallet's keys derive from on every
+ * connect (its BIP39 entropy is the seed), kept in localStorage and converted to keys on demand for
+ * signing. Returns null when no wallet is connected (never triggers a connect).
+ */
+export function walletDetails(): { shielded: string; unshielded: string; dust: string; mnemonic: string } | null {
+  if (!connected) return null;
+  return {
+    shielded: connected.shieldedAddressBech32 ?? connected.shieldedAddress ?? "",
+    unshielded: connected.unshieldedAddress ?? "",
+    dust: connected.dustAddress ?? "",
+    mnemonic: activeMnemonic ?? "",
+  };
+}
+
 export function isConnected(): boolean {
   return connected !== null;
 }
 
-/** Drop the cached session connection. `forget` also clears the persisted seed (a
-    fresh identity will be generated on the next connect). */
+/** Drop the cached session connection. `forget` also clears the persisted phrase + cached state (a
+    fresh wallet will be generated on the next connect). */
 export function disconnect(opts: { forget?: boolean } = {}): void {
   stopSaver?.();
   stopSaver = null;
   // Capture the seed before clearing — the state-cache key derives from it.
-  const seed = connected?.seed ?? (activeNetwork ? getSeedFor(activeNetwork) : null);
+  const seed = connected?.seed ?? null;
   if (connected) {
     try {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -136,9 +166,11 @@ export function disconnect(opts: { forget?: boolean } = {}): void {
   }
   connected = null;
   connecting = null;
+  activeMnemonic = null;
   if (opts.forget && activeNetwork) {
     try {
-      localStorage.removeItem(seedKey(activeNetwork));
+      localStorage.removeItem(mnemonicKey(activeNetwork));
+      localStorage.removeItem(seedKey(activeNetwork)); // legacy hex seed, if any
       if (seed) localStorage.removeItem(stateKey(activeNetwork, seed));
     } catch {
       /* ignore */
@@ -147,25 +179,37 @@ export function disconnect(opts: { forget?: boolean } = {}): void {
 }
 
 /**
- * Get the persistent wallet, connecting (and caching) it on first use. Reuses the
- * stored seed, or generates + persists one the first time.
+ * Get the persistent wallet, connecting (and caching) it on first use. The wallet is backed by a
+ * 24-word BIP39 mnemonic (its 32-byte entropy is the seed): reuse the stored phrase, migrate a
+ * legacy raw-hex seed to its equivalent phrase, or generate a fresh one — then persist the phrase.
  */
 export async function getWallet(cfg: MidnightConfig): Promise<ConnectedWallet> {
   if (connected) return connected;
   if (connecting) return connecting;
   activeNetwork = cfg.networkId;
-  const { connectLocalWallet } = await import("@midnight-preorder/engine/browser");
-  // The app's built-in wallet on EVERY network: a seed-based Midnight wallet (the seed is
-  // generated once and persisted per-network). It holds its own keys, so it can build + prove
-  // the buyer's offer client-side — the one capability browser-extension wallets don't expose.
-  // (cfg.proofServer is already routed through the same-origin /proof proxy by fetchMidnightConfig.)
-  const seed = getSeedFor(cfg.networkId) ?? undefined;
+  const { connectLocalWallet, generateMnemonic, mnemonicToSeedHex, seedHexToMnemonic, isValidMnemonic } = await import(
+    "@midnight-preorder/engine/browser"
+  );
+  // The app's built-in wallet on EVERY network. It holds its own keys, so it can build + prove the
+  // buyer's offer client-side — the one capability browser-extension wallets don't expose. Resolve
+  // this network's backup phrase, then derive the seed (its BIP39 entropy) from it.
+  let mnemonic = loadMnemonic(cfg.networkId);
+  if (!mnemonic || !isValidMnemonic(mnemonic)) {
+    const legacy = legacySeedFor(cfg.networkId);
+    try {
+      mnemonic = legacy ? seedHexToMnemonic(legacy) : generateMnemonic();
+    } catch {
+      mnemonic = generateMnemonic(); // legacy seed wasn't a valid 32-byte entropy → fresh phrase
+    }
+  }
+  const seed = mnemonicToSeedHex(mnemonic);
   // Restore the cached synced state (if any) so the shielded scan resumes instead of re-syncing.
-  const cachedState = seed ? loadCachedState(cfg.networkId, seed) : undefined;
+  const cachedState = loadCachedState(cfg.networkId, seed);
   connecting = connectLocalWallet(cfg, { seed, cachedState })
     .then((w) => {
       connected = w;
-      saveSeedFor(cfg.networkId, w.seed);
+      activeMnemonic = mnemonic;
+      saveMnemonic(cfg.networkId, mnemonic);
       connecting = null;
       startStateSaver(w); // keep the cache fresh as the wallet syncs
       return w;

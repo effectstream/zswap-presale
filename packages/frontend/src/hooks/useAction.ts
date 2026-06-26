@@ -1,5 +1,6 @@
 import { useCallback, useState } from "react";
 import { ApiError } from "../api";
+import { useReportBusy } from "../client/busyStore";
 
 export interface UseAction<TArgs extends unknown[], TResult> {
   run: (...args: TArgs) => Promise<TResult | undefined>;
@@ -46,6 +47,9 @@ export function useAction<TArgs extends unknown[], TResult>(
     setError(null);
     setResult(null);
   }, []);
+
+  // Block the page (via <BusyOverlay>) while this action is in flight.
+  useReportBusy(pending);
 
   return { run, pending, error, result, reset };
 }

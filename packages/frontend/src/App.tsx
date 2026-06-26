@@ -10,6 +10,7 @@ import { Mark } from "./components/icons";
 import { ConnIndicator } from "./components/primitives";
 import { WalletButton } from "./components/WalletButton";
 import { WalletPrompt } from "./components/WalletPrompt";
+import { BusyOverlay } from "./components/BusyOverlay";
 import { useWallet } from "./client/WalletContext";
 
 type Section = "explore" | "mine" | "faucet" | "how";
@@ -53,6 +54,7 @@ export function App() {
   return (
     <div className="app">
       <WalletPrompt />
+      <BusyOverlay />
       <header className="appbar">
         <div className="appbar__inner">
           <span className="brand" title="ZSwap presale">

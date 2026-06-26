@@ -1,5 +1,6 @@
 import { useState, type CSSProperties } from "react";
 import { useWallet } from "../client/WalletContext";
+import { useReportBusy } from "../client/busyStore";
 import * as swap from "../client/tokenswapClient";
 import { approveOrThrow } from "../client/walletPrompt";
 import { Icon } from "./icons";
@@ -120,6 +121,8 @@ function TokenSwapFaucet({ connected }: { connected: boolean }) {
   }
 
   const loading = busy !== null;
+  // Block the page (via <BusyOverlay>) while a faucet op is in flight.
+  useReportBusy(loading);
 
   const renderOp = (op: SwapOp) => {
     const a = ACTIONS[op];
