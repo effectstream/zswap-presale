@@ -85,7 +85,11 @@ export type { ManagedWallet };
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 // packages/harness/src → packages/contracts-midnight/...
 export const CONTRACTS_MIDNIGHT = path.resolve(HERE, "../../contracts-midnight");
-export const ADDRESS_JSON = path.join(CONTRACTS_MIDNIGHT, "contract-preorder.undeployed.json");
+// Network-scoped, matching the file the deploy helper writes (`contract-preorder.<network>.json`).
+// Hardcoding ".undeployed.json" made the operator load an undeployed-net address on Preview, so
+// readOnChainCampaign() couldn't find it on-chain ("could not read on-chain campaign").
+const NETWORK_ID = process.env.MIDNIGHT_NETWORK_ID || "undeployed";
+export const ADDRESS_JSON = path.join(CONTRACTS_MIDNIGHT, `contract-preorder.${NETWORK_ID}.json`);
 export const MANAGED_DIR = path.join(CONTRACTS_MIDNIGHT, "contract-preorder/src/managed");
 
 // Token domain separators — must match deploy.ts defaults (07×32 ticket, 08×32 token).
@@ -239,6 +243,33 @@ export async function readDustBalance(wallet: WalletResult["wallet"]): Promise<b
   } catch {
     return 0n;
   }
+}
+
+/** One-shot snapshot of a wallet's per-component sync completion + dust balance (for /api/status). */
+export async function walletSyncSnapshot(
+  wallet: WalletResult["wallet"],
+): Promise<{ shielded: boolean; unshielded: boolean; dust: boolean; dustBalance: bigint }> {
+  const s: any = await Rx.firstValueFrom(wallet.state());
+  const now = new Date();
+  const ok = (fn: any): boolean => {
+    try {
+      return fn?.() === true;
+    } catch {
+      return false;
+    }
+  };
+  return {
+    shielded: ok(s?.shielded?.state?.progress?.isStrictlyComplete),
+    unshielded: ok(s?.unshielded?.progress?.isStrictlyComplete),
+    dust: ok(s?.dust?.state?.progress?.isStrictlyComplete),
+    dustBalance: (() => {
+      try {
+        return (s?.dust?.walletBalance?.(now) ?? s?.dust?.balance?.(now) ?? 0n) as bigint;
+      } catch {
+        return 0n;
+      }
+    })(),
+  };
 }
 
 /** Poll a wallet until its shielded balance in `color` reaches `want`. */

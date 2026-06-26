@@ -110,6 +110,11 @@ export function validatePostedOffer(
   contractAddress: string,
 ): { nullifiers: string[]; inputRoots: string[] } {
   if (tokens <= 0n) throw new Error("tokens must be > 0");
+  // Guard: the USDMx color derives from the tokenswap address; an empty one would feed rawTokenType
+  // an empty buffer ("failed to fill whole buffer"). Surface a clear, actionable message instead.
+  if (!store.tokenswapAddress) {
+    throw new Error("operator has no tokenswap (USDMx) address set — deploy a presale (or call /api/tokenswap/config) first");
+  }
   const tx = deserializeProvenBuyerOffer(provenTx); // throws on a malformed / wrong-stage blob
   const TOKENX_COLOR: RawTokenType = tokenXColor(contractAddress);
   const USDMX_COLOR: RawTokenType = tokenXColor(store.tokenswapAddress); // the payment token

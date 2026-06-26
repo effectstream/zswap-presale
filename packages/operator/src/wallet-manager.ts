@@ -7,6 +7,9 @@
  * so settle's "Σ inputs == totalNight" assertion holds.
  */
 
+import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import * as path from "node:path";
+import { fileURLToPath } from "node:url";
 import { store, type WalletRecord } from "./store.ts";
 import { emit } from "./events.ts";
 import { mintUsdmxTo } from "./tokenswap.ts";
@@ -42,11 +45,52 @@ import {
 
 let masterProvidersCache: any = null;
 
+// ── Master wallet DUST-state cache ───────────────────────────────────────────
+// Dust is the slow part of the operator's sync (the shielded scan caught up fast in practice,
+// dust lagged to ~7min). We snapshot the master wallet's dust state to disk and restore it on
+// restart so it resumes instead of re-syncing from genesis. Skipped on undeployed (chain resets
+// invalidate it). Mirrors the batcher's dust-state file pattern.
+const DUST_DIR =
+  process.env.OPERATOR_DUST_STATE_DIR ??
+  path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../operator-data");
+const DUST_NETWORK = process.env.MIDNIGHT_NETWORK_ID || "undeployed";
+const DUST_CACHE_ENABLED = DUST_NETWORK !== "undeployed";
+let dustSaveTimer: ReturnType<typeof setInterval> | null = null;
+
+function dustStatePath(seed: string): string {
+  return path.join(DUST_DIR, `master-dust-${DUST_NETWORK}-${seed.slice(0, 16)}.json`);
+}
+
+function loadDustState(seed: string): string | null {
+  if (!DUST_CACHE_ENABLED) return null;
+  try {
+    const { dust } = JSON.parse(readFileSync(dustStatePath(seed), "utf-8")) as { dust?: string };
+    return dust ?? null;
+  } catch {
+    return null; // no cache yet / unreadable → fresh sync
+  }
+}
+
+/** Snapshot the wallet's dust state to disk (best-effort, fire-and-forget). */
+function saveDustState(seed: string, wallet: any): void {
+  if (!DUST_CACHE_ENABLED) return;
+  void (async () => {
+    try {
+      const dust: string = await wallet.dust.serializeState();
+      mkdirSync(DUST_DIR, { recursive: true });
+      writeFileSync(dustStatePath(seed), JSON.stringify({ dust }), "utf-8");
+    } catch (e) {
+      emit("wallet", `dust-state save skipped: ${e instanceof Error ? e.message : e}`);
+    }
+  })();
+}
+
 /** Build (once) and return the genesis-funded master wallet record. */
 export async function getMaster(): Promise<WalletRecord> {
   if (store.master) return store.master;
-  emit("wallet", "building master wallet (seed 0x..01)…");
-  const handle = await buildWallet(MASTER_SEED);
+  const cachedDust = loadDustState(MASTER_SEED);
+  emit("wallet", `building master wallet${cachedDust ? " (restoring cached dust state)" : ""}…`);
+  const handle = await buildWallet(MASTER_SEED, { dustSerializedState: cachedDust });
   const rec: WalletRecord = {
     id: "master",
     label: "operator",
@@ -65,6 +109,12 @@ export async function getMaster(): Promise<WalletRecord> {
   emit("wallet", "waiting for master DUST to sync…");
   await waitForDust(handle.result.wallet);
   emit("wallet", "master ready (DUST available)");
+  // Persist dust now + refresh periodically, so the next restart resumes fast.
+  saveDustState(MASTER_SEED, handle.result.wallet);
+  if (DUST_CACHE_ENABLED && !dustSaveTimer) {
+    dustSaveTimer = setInterval(() => saveDustState(MASTER_SEED, handle.result.wallet), 60_000);
+    dustSaveTimer.unref?.();
+  }
   return rec;
 }
 

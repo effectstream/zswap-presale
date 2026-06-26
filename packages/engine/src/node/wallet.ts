@@ -21,8 +21,20 @@ export interface ManagedWallet {
   encryptionPublicKey: any; // EncPublicKey
 }
 
-export async function buildWallet(seed: string): Promise<ManagedWallet> {
-  const result = await buildWalletFacade(networkUrls, seed, networkUrls.id as NetworkId);
+export async function buildWallet(
+  seed: string,
+  opts: { dustSerializedState?: string | null } = {},
+): Promise<ManagedWallet> {
+  // `buildWalletFacade`'s 5th arg restores the DUST wallet from a serialized snapshot (resuming
+  // its sync) instead of starting from genesis — the operator caches it so dust (the slow part of
+  // its sync) resumes fast on restart. undefined = fresh sync (default / undeployed / tests).
+  const result = await buildWalletFacade(
+    networkUrls,
+    seed,
+    networkUrls.id as NetworkId,
+    "all",
+    opts.dustSerializedState ?? undefined,
+  );
   const shielded = await getInitialShieldedState(result.wallet.shielded);
   return {
     result,
