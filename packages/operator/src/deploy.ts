@@ -20,7 +20,7 @@ import { PreorderContract, createWitnesses } from "@midnight-preorder/contract-p
 
 import { store } from "./store.ts";
 import { emit } from "./events.ts";
-import { CONTRACTS_MIDNIGHT, PRIVATE_STATE_ID, PRIVATE_STATE_STORE } from "./midnight.ts";
+import { CONTRACTS_MIDNIGHT, PRIVATE_STATE_ID, PRIVATE_STATE_STORE, derivePresaleSecrets } from "./midnight.ts";
 import { stopAllBuyers } from "./wallet-manager.ts";
 import { getTokenswapAddress } from "./tokenswap.ts";
 
@@ -28,10 +28,6 @@ import { getTokenswapAddress } from "./tokenswap.ts";
 // also the USDMx domain (the tokenswap deploys with the same 0x08×32), so the presale
 // reconstructs the USDMx color as tokenType(TOKEN_DOMAIN, tokenswapAddr).
 const TOKEN_DOMAIN = new Uint8Array(32).fill(0x08);
-
-function rand32(): Uint8Array {
-  return crypto.getRandomValues(new Uint8Array(32));
-}
 
 /** A 64-hex contract address → raw 32 bytes (the form the constructor's Bytes<32> wants). */
 function addrToBytes(addr: string): Uint8Array {
@@ -72,10 +68,10 @@ export async function redeploy(params: DeployParams = {}): Promise<{ contractAdd
     tokenName.replace(/[^A-Za-z0-9]/g, "").slice(0, 6).toUpperCase() ||
     "TKN";
 
-  // Per-deploy role secrets + public salt. The constructor commits to these.
-  const intermediarySecret = rand32();
-  const ownerSecret = rand32();
-  const authSalt = rand32();
+  // Role secrets + public salt the constructor commits to. DETERMINISTIC from the master seed
+  // (not random per-deploy), so a redeploy/restart regenerates the SAME secrets → a reused address
+  // stays settle-able and the operator can re-derive them at boot without persisting anything.
+  const { intermediarySecret, ownerSecret, authSalt } = derivePresaleSecrets();
 
   // The presale is PAID in shielded USDMx (minted by the tokenswap singleton). Resolve its
   // address FIRST — getTokenswapAddress deploys-once / validates-on-chain / redeploys-if-stale

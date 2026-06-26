@@ -29,6 +29,7 @@ import {
   decodeNodeRejection,
   readOnChainCampaign,
   walletSyncSnapshot,
+  derivePresaleSecrets,
   fundShielded,
   waitForShieldedAmount,
   buildWallet,
@@ -518,6 +519,9 @@ function handleError(reply: any, e: unknown, where: string): void {
 }
 
 async function bootstrap(): Promise<void> {
+  // Gated secrets are deterministic from the master seed, so re-derive them at boot — a deployed
+  // presale (current or reused) stays settle-able after a restart without a redeploy.
+  store.secrets = derivePresaleSecrets();
   // Resolve the deployed address up front (best-effort).
   try {
     store.contractAddress = readContractAddress();

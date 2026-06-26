@@ -52,6 +52,9 @@ let address: string | null = null;
 let deploying: Promise<string> | null = null;
 
 function readPersistedAddress(): string | null {
+  // ENV pin takes precedence (Preview: addresses are env-driven); else the network-scoped file.
+  const env = process.env.TOKENSWAP_CONTRACT_ADDRESS?.trim();
+  if (env) return env;
   try {
     if (!existsSync(ADDRESS_JSON)) return null;
     const j = JSON.parse(readFileSync(ADDRESS_JSON, "utf8"));
@@ -88,7 +91,7 @@ async function deploy(): Promise<string> {
 
 /** True if a contract exists at `addr` on-chain (the persisted address is per-chain — a
     fresh node makes it stale, so we must verify before trusting it). */
-async function contractExists(addr: string): Promise<boolean> {
+export async function contractExists(addr: string): Promise<boolean> {
   try {
     const res = await fetch(midnightNetworkConfig.indexer, {
       method: "POST",

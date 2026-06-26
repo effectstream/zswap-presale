@@ -3,17 +3,24 @@ import { readMidnightContract } from "@effectstream/midnight-contracts/read-cont
 
 // Resolve the deployed PreorderSettlement contract metadata (address + abi) written
 // by `midnight-contract:deploy`. Null until the contract has been deployed.
+// On Preview the address is ENV-driven: PRESALE_CONTRACT_ADDRESS overrides the file's address
+// (keeping the file's contract metadata for STM decoding when present).
 export const midnightContract = (() => {
-  try {
-    return readMidnightContract("contract-preorder", {
-      baseDir: new URL("../contracts-midnight/", import.meta.url).pathname,
-      networkId: midnightNetworkConfig.id,
-    });
-  } catch {
-    // No contract deployed at start — the normal state now (deploy one from the UI). The
-    // PreorderState STM primitive is skipped; user deploys are tracked by the poller.
-    return null;
-  }
+  const fromFile = (() => {
+    try {
+      return readMidnightContract("contract-preorder", {
+        baseDir: new URL("../contracts-midnight/", import.meta.url).pathname,
+        networkId: midnightNetworkConfig.id,
+      });
+    } catch {
+      // No contract deployed at start — the normal state now (deploy one from the UI). The
+      // PreorderState STM primitive is skipped; user deploys are tracked by the poller.
+      return null;
+    }
+  })();
+  const envAddr = process.env.PRESALE_CONTRACT_ADDRESS?.trim();
+  if (envAddr) return { ...(fromFile ?? {}), contractAddress: envAddr } as typeof fromFile;
+  return fromFile;
 })();
 
 // Phase 4B: the indexer GraphQL endpoint (RegularTransaction.zswapMerkleTreeRoot per

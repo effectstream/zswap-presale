@@ -24,6 +24,7 @@ setNetworkId((process.env.MIDNIGHT_NETWORK_ID || "undeployed") as NetworkId);
 import { readFileSync } from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
+import { createHash } from "node:crypto";
 
 import * as Rx from "rxjs";
 
@@ -108,6 +109,25 @@ export const SEGMENT = 0; // everything nets in the guaranteed segment
 
 // Master/operator seed (genesis-funded on the undeployed local net): 0x00..01.
 export const MASTER_SEED = midnightNetworkConfig.walletSeed;
+
+// Deterministically derive the presale's gated secrets from the master seed (one-way, role-labeled).
+// Same seed → same secrets → same on-chain commitment (the chain stores only persistentHash([authSalt,
+// secret])), so a reused presale address stays settle-able across restarts WITHOUT persisting any
+// secret. Replaces random-per-deploy secrets, which were lost on restart (settle then needed a redeploy).
+function derive32(seedHex: string, label: string): Uint8Array {
+  return new Uint8Array(createHash("sha256").update(`${seedHex}:${label}`).digest());
+}
+export function derivePresaleSecrets(seedHex: string = MASTER_SEED): {
+  intermediarySecret: Uint8Array;
+  ownerSecret: Uint8Array;
+  authSalt: Uint8Array;
+} {
+  return {
+    intermediarySecret: derive32(seedHex, "zswap-preorder:intermediary"),
+    ownerSecret: derive32(seedHex, "zswap-preorder:owner"),
+    authSalt: derive32(seedHex, "zswap-preorder:authSalt"),
+  };
+}
 
 // ── Funder-pool / batch-funding config (env-overridable) ──────────────────────
 // FUNDER_POOL_SIZE includes the master: a value of 5 means master + 4 secondaries.
@@ -200,10 +220,13 @@ export function tokenColor(contractAddress: string): RawTokenType {
 export const tokenXColor = tokenColor;
 
 export function readContractAddress(): string {
+  // ENV pin takes precedence (Preview: addresses are env-driven); else the network-scoped file.
+  const env = process.env.PRESALE_CONTRACT_ADDRESS?.trim();
+  if (env) return env;
   const { contractAddress } = JSON.parse(readFileSync(ADDRESS_JSON, "utf-8")) as {
     contractAddress: string;
   };
-  if (!contractAddress) throw new Error(`No contractAddress in ${ADDRESS_JSON}`);
+  if (!contractAddress) throw new Error(`No contractAddress in ${ADDRESS_JSON} (and PRESALE_CONTRACT_ADDRESS unset)`);
   return contractAddress;
 }
 

@@ -16,8 +16,9 @@ operator-data/
 contract.json
 contract-preorder.json
 contract-preorder.undeployed.json
-# Deploy-once addresses written by the Preview docker stack (env-specific state, not source).
+# Deploy-once addresses + deploy-state sidecars written by the Preview docker stack (env-specific).
 contract-*.preview.json
+contract-*.meta.json
 
 # Local pglite / db data
 pglite-data/
