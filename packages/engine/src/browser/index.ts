@@ -30,4 +30,4 @@ export {
 } from "./tokenswap.ts";
 export { readHoldings, readHoldingsAcross } from "./holdings.ts";
 export { serializeWalletState, type CachedWalletState } from "./facade.ts";
-export { generateMnemonic, mnemonicToSeedHex, seedHexToMnemonic, isValidMnemonic } from "./mnemonic.ts";
+export { generateMnemonic, mnemonicToSeedHex, isValidMnemonic } from "./mnemonic.ts";

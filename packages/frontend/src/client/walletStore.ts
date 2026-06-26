@@ -43,16 +43,7 @@ function saveMnemonic(network: string, mnemonic: string): void {
   }
 }
 
-/** A pre-mnemonic wallet's raw hex seed (for one-time migration to its equivalent phrase). */
-function legacySeedFor(network: string): string | null {
-  try {
-    return localStorage.getItem(seedKey(network));
-  } catch {
-    return null;
-  }
-}
-
-/** The active wallet's 32-byte seed (hex) — the connected wallet's seed. Used by the dev faucet. */
+/** The active wallet's seed (hex) — the connected wallet's seed. Used by the dev faucet. */
 export function getSeed(): string | null {
   return connected?.seed ?? null;
 }
@@ -187,21 +178,15 @@ export async function getWallet(cfg: MidnightConfig): Promise<ConnectedWallet> {
   if (connected) return connected;
   if (connecting) return connecting;
   activeNetwork = cfg.networkId;
-  const { connectLocalWallet, generateMnemonic, mnemonicToSeedHex, seedHexToMnemonic, isValidMnemonic } = await import(
+  const { connectLocalWallet, generateMnemonic, mnemonicToSeedHex, isValidMnemonic } = await import(
     "@midnight-preorder/engine/browser"
   );
   // The app's built-in wallet on EVERY network. It holds its own keys, so it can build + prove the
-  // buyer's offer client-side — the one capability browser-extension wallets don't expose. Resolve
-  // this network's backup phrase, then derive the seed (its BIP39 entropy) from it.
+  // buyer's offer client-side — the one capability browser-extension wallets don't expose. Reuse this
+  // network's stored 24-word phrase, else generate a fresh one, then derive the seed from it (the
+  // standard BIP39 PBKDF2 seed, so the SAME phrase loads the SAME wallet in Lace).
   let mnemonic = loadMnemonic(cfg.networkId);
-  if (!mnemonic || !isValidMnemonic(mnemonic)) {
-    const legacy = legacySeedFor(cfg.networkId);
-    try {
-      mnemonic = legacy ? seedHexToMnemonic(legacy) : generateMnemonic();
-    } catch {
-      mnemonic = generateMnemonic(); // legacy seed wasn't a valid 32-byte entropy → fresh phrase
-    }
-  }
+  if (!mnemonic || !isValidMnemonic(mnemonic)) mnemonic = generateMnemonic();
   const seed = mnemonicToSeedHex(mnemonic);
   // Restore the cached synced state (if any) so the shielded scan resumes instead of re-syncing.
   const cachedState = loadCachedState(cfg.networkId, seed);
