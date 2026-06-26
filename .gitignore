@@ -48,3 +48,6 @@ Dockerfile*
 *.key
 *.pem
 *.seed
+
+# ── Local-only notes (kept on disk, never tracked) ───────────────────────────
+FINDINGS.md
