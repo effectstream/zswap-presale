@@ -14,14 +14,17 @@
 // MUST be the first import line (initializes the onchain runtime WASM).
 import "@midnight-ntwrk/onchain-runtime-v3";
 
-// Storage password + network id MUST be set before anything touches the SDK.
+// Storage password + network id MUST be set before anything touches the SDK. The network id
+// drives address HRP encoding, so it must match the target chain (preview/preprod/mainnet),
+// not the local default — same selection as @effectstream/midnight-contracts (MIDNIGHT_NETWORK_ID).
 process.env.MIDNIGHT_STORAGE_PASSWORD ??= "YourPasswordMy1!";
 import { setNetworkId, type NetworkId } from "@midnight-ntwrk/midnight-js-network-id";
-setNetworkId("undeployed");
+setNetworkId((process.env.MIDNIGHT_NETWORK_ID || "undeployed") as NetworkId);
 
 import { readFileSync } from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
+import { createHash } from "node:crypto";
 
 import * as Rx from "rxjs";
 
@@ -83,7 +86,11 @@ export type { ManagedWallet };
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 // packages/harness/src → packages/contracts-midnight/...
 export const CONTRACTS_MIDNIGHT = path.resolve(HERE, "../../contracts-midnight");
-export const ADDRESS_JSON = path.join(CONTRACTS_MIDNIGHT, "contract-preorder.undeployed.json");
+// Network-scoped, matching the file the deploy helper writes (`contract-preorder.<network>.json`).
+// Hardcoding ".undeployed.json" made the operator load an undeployed-net address on Preview, so
+// readOnChainCampaign() couldn't find it on-chain ("could not read on-chain campaign").
+const NETWORK_ID = process.env.MIDNIGHT_NETWORK_ID || "undeployed";
+export const ADDRESS_JSON = path.join(CONTRACTS_MIDNIGHT, `contract-preorder.${NETWORK_ID}.json`);
 export const MANAGED_DIR = path.join(CONTRACTS_MIDNIGHT, "contract-preorder/src/managed");
 
 // Token domain separators — must match deploy.ts defaults (07×32 ticket, 08×32 token).
@@ -102,6 +109,25 @@ export const SEGMENT = 0; // everything nets in the guaranteed segment
 
 // Master/operator seed (genesis-funded on the undeployed local net): 0x00..01.
 export const MASTER_SEED = midnightNetworkConfig.walletSeed;
+
+// Deterministically derive the presale's gated secrets from the master seed (one-way, role-labeled).
+// Same seed → same secrets → same on-chain commitment (the chain stores only persistentHash([authSalt,
+// secret])), so a reused presale address stays settle-able across restarts WITHOUT persisting any
+// secret. Replaces random-per-deploy secrets, which were lost on restart (settle then needed a redeploy).
+function derive32(seedHex: string, label: string): Uint8Array {
+  return new Uint8Array(createHash("sha256").update(`${seedHex}:${label}`).digest());
+}
+export function derivePresaleSecrets(seedHex: string = MASTER_SEED): {
+  intermediarySecret: Uint8Array;
+  ownerSecret: Uint8Array;
+  authSalt: Uint8Array;
+} {
+  return {
+    intermediarySecret: derive32(seedHex, "zswap-preorder:intermediary"),
+    ownerSecret: derive32(seedHex, "zswap-preorder:owner"),
+    authSalt: derive32(seedHex, "zswap-preorder:authSalt"),
+  };
+}
 
 // ── Funder-pool / batch-funding config (env-overridable) ──────────────────────
 // FUNDER_POOL_SIZE includes the master: a value of 5 means master + 4 secondaries.
@@ -134,7 +160,7 @@ export const FUNDER_DUST_PREREG_WAIT_MS = Number(process.env.FUNDER_DUST_PREREG_
 export const FUNDER_DUST_TIMEOUT_MS = Number(process.env.FUNDER_DUST_TIMEOUT_MS ?? 180_000);
 
 export const networkUrls = {
-  id: "undeployed",
+  id: midnightNetworkConfig.id,
   indexer: midnightNetworkConfig.indexer,
   indexerWS: midnightNetworkConfig.indexerWS,
   node: midnightNetworkConfig.node,
@@ -194,10 +220,13 @@ export function tokenColor(contractAddress: string): RawTokenType {
 export const tokenXColor = tokenColor;
 
 export function readContractAddress(): string {
+  // ENV pin takes precedence (Preview: addresses are env-driven); else the network-scoped file.
+  const env = process.env.PRESALE_CONTRACT_ADDRESS?.trim();
+  if (env) return env;
   const { contractAddress } = JSON.parse(readFileSync(ADDRESS_JSON, "utf-8")) as {
     contractAddress: string;
   };
-  if (!contractAddress) throw new Error(`No contractAddress in ${ADDRESS_JSON}`);
+  if (!contractAddress) throw new Error(`No contractAddress in ${ADDRESS_JSON} (and PRESALE_CONTRACT_ADDRESS unset)`);
   return contractAddress;
 }
 
@@ -237,6 +266,33 @@ export async function readDustBalance(wallet: WalletResult["wallet"]): Promise<b
   } catch {
     return 0n;
   }
+}
+
+/** One-shot snapshot of a wallet's per-component sync completion + dust balance (for /api/status). */
+export async function walletSyncSnapshot(
+  wallet: WalletResult["wallet"],
+): Promise<{ shielded: boolean; unshielded: boolean; dust: boolean; dustBalance: bigint }> {
+  const s: any = await Rx.firstValueFrom(wallet.state());
+  const now = new Date();
+  const ok = (fn: any): boolean => {
+    try {
+      return fn?.() === true;
+    } catch {
+      return false;
+    }
+  };
+  return {
+    shielded: ok(s?.shielded?.state?.progress?.isStrictlyComplete),
+    unshielded: ok(s?.unshielded?.progress?.isStrictlyComplete),
+    dust: ok(s?.dust?.state?.progress?.isStrictlyComplete),
+    dustBalance: (() => {
+      try {
+        return (s?.dust?.walletBalance?.(now) ?? s?.dust?.balance?.(now) ?? 0n) as bigint;
+      } catch {
+        return 0n;
+      }
+    })(),
+  };
 }
 
 /** Poll a wallet until its shielded balance in `color` reaches `want`. */

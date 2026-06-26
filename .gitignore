@@ -16,6 +16,9 @@ operator-data/
 contract.json
 contract-preorder.json
 contract-preorder.undeployed.json
+# Deploy-once addresses + deploy-state sidecars written by the Preview docker stack (env-specific).
+contract-*.preview.json
+contract-*.meta.json
 
 # Local pglite / db data
 pglite-data/
@@ -30,10 +33,18 @@ playwright-report/
 blob-report/
 .playwright/
 
+# ── Local Docker test stack (throwaway infra — never committed) ──────────────
+docker-compose*.yml
+compose*.yml
+Dockerfile*
+.dockerignore
+
 # ── Secrets / local env (only *.example is tracked) ──────────────────────────
 .env
 .env.*
 !.env.*.example
+# The committed Preview template (the .env.* rule above would otherwise ignore it):
+!.env.example
 *.key
 *.pem
 *.seed

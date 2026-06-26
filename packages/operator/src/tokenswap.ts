@@ -37,17 +37,24 @@ import {
 } from "./midnight.ts";
 import { getMaster, getMasterProviders } from "./wallet-manager.ts";
 import { emit } from "./events.ts";
+import { store } from "./store.ts";
 
 const TOKEN_DOMAIN = new Uint8Array(32).fill(0x08);
 const TOKENSWAP_MANAGED = path.join(CONTRACTS_MIDNIGHT, "contract-tokenswap/src/managed");
 const TS_PRIVATE_STATE_ID = "tokenswapPrivateState";
 const TS_PRIVATE_STATE_STORE = "tokenswap-private-state";
-const ADDRESS_JSON = path.join(CONTRACTS_MIDNIGHT, "contract-tokenswap.undeployed.json");
+// Network-scoped (matches the deploy helper's `contract-tokenswap.<network>.json`); avoids the
+// spurious "persisted … not found on-chain → redeploy" when the right per-network file exists.
+const TS_NETWORK_ID = process.env.MIDNIGHT_NETWORK_ID || "undeployed";
+const ADDRESS_JSON = path.join(CONTRACTS_MIDNIGHT, `contract-tokenswap.${TS_NETWORK_ID}.json`);
 
 let address: string | null = null;
 let deploying: Promise<string> | null = null;
 
 function readPersistedAddress(): string | null {
+  // ENV pin takes precedence (Preview: addresses are env-driven); else the network-scoped file.
+  const env = process.env.TOKENSWAP_CONTRACT_ADDRESS?.trim();
+  if (env) return env;
   try {
     if (!existsSync(ADDRESS_JSON)) return null;
     const j = JSON.parse(readFileSync(ADDRESS_JSON, "utf8"));
@@ -84,7 +91,7 @@ async function deploy(): Promise<string> {
 
 /** True if a contract exists at `addr` on-chain (the persisted address is per-chain — a
     fresh node makes it stale, so we must verify before trusting it). */
-async function contractExists(addr: string): Promise<boolean> {
+export async function contractExists(addr: string): Promise<boolean> {
   try {
     const res = await fetch(midnightNetworkConfig.indexer, {
       method: "POST",
@@ -100,20 +107,25 @@ async function contractExists(addr: string): Promise<boolean> {
 
 /** The tokenswap address, deploying once on first call (concurrent calls share it). A
     persisted address is reused only if its contract still exists on-chain. */
+// Cache the resolved address in BOTH the module cache and the shared store, so everything that
+// derives the USDMx color (validatePostedOffer) or reports state (/api/status) sees it consistently.
+function cacheAddress(a: string): string {
+  address = a;
+  store.tokenswapAddress = a;
+  return a;
+}
+
 export async function getTokenswapAddress(): Promise<string> {
-  if (address) return address;
-  const persisted = readPersistedAddress();
-  if (persisted && (await contractExists(persisted))) {
-    address = persisted;
+  if (address) {
+    if (!store.tokenswapAddress) store.tokenswapAddress = address;
     return address;
   }
+  const persisted = readPersistedAddress();
+  if (persisted && (await contractExists(persisted))) return cacheAddress(persisted);
   if (persisted) emit("tokenswap", `persisted ${persisted} not found on-chain (fresh chain?) — redeploying`);
   if (!deploying) {
     deploying = deploy()
-      .then((a) => {
-        address = a;
-        return a;
-      })
+      .then((a) => cacheAddress(a))
       .finally(() => {
         deploying = null;
       });

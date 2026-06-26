@@ -28,6 +28,8 @@ import {
   bigintJson,
   decodeNodeRejection,
   readOnChainCampaign,
+  walletSyncSnapshot,
+  derivePresaleSecrets,
   fundShielded,
   waitForShieldedAmount,
   buildWallet,
@@ -49,7 +51,7 @@ import { validatePostedOffer, registerOfferNullifiers, checkOfferLiveness } from
 import { cancelAll } from "./cancel.ts";
 import { withdraw } from "./withdraw.ts";
 import { redeploy } from "./deploy.ts";
-import { tokenswapConfig, provisionDustForSeed } from "./tokenswap.ts";
+import { tokenswapConfig, provisionDustForSeed, getTokenswapAddress } from "./tokenswap.ts";
 
 const PORT = Number(process.env.PORT ?? 3340);
 
@@ -97,6 +99,65 @@ app.get("/api/state", async (req, reply) => {
   const refresh = (req.query as any)?.refresh !== "false";
   const state = await buildState(refresh);
   send(reply, 200, state);
+});
+
+// ────────────────────────────────────────────────────────────────────────────
+// GET /api/status — operator health/readiness (read-only; never triggers a build).
+// Reports: network, the loaded contract + whether its campaign reads on-chain, whether the
+// gated secrets are present, master-wallet sync (shielded/unshielded/dust) + dust balance,
+// funder-pool readiness, and the pending-offer accumulation. Lets you SEE state vs grep logs.
+// ────────────────────────────────────────────────────────────────────────────
+app.get("/api/status", async (_req, reply) => {
+  const networkId = process.env.MIDNIGHT_NETWORK_ID || "undeployed";
+  const contractAddress = store.contractAddress || null;
+  const secretsPresent = !!store.secrets;
+  const masterBuilt = !!store.master;
+  const pendingOffers = [...store.offers.values()].filter((o) => o.status === "pending");
+  const pendingTokens = pendingOffers.reduce((a, o) => a + (o.tokens ?? 0n), 0n);
+
+  // Master wallet sync snapshot — only if already built (do NOT trigger a build from /status).
+  let wallet: Record<string, unknown> = { built: masterBuilt };
+  if (store.master) {
+    try {
+      const snap = await walletSyncSnapshot(store.master.handle.result.wallet);
+      wallet = { built: true, ...snap, dustBalance: snap.dustBalance.toString(), synced: snap.shielded && snap.unshielded && snap.dust };
+    } catch (e) {
+      wallet = { built: true, error: e instanceof Error ? e.message : String(e) };
+    }
+  }
+
+  // Is the loaded contract's campaign readable on-chain? (reuses the cached master providers.)
+  let campaignReadable = false;
+  let campaign: Record<string, unknown> | null = null;
+  if (contractAddress && store.master) {
+    try {
+      const providers = await getMasterProviders();
+      const c = await readOnChainCampaign(providers, contractAddress);
+      campaignReadable = !!c;
+      if (c) campaign = { price: c.price, scale: c.scale, tokensSold: c.tokensSold, threshold90: c.threshold90, status: c.status, tokenName: c.tokenName, tokenSymbol: c.tokenSymbol };
+    } catch (e) {
+      campaign = { error: e instanceof Error ? e.message : String(e) };
+    }
+  }
+
+  emit(
+    "status",
+    `status net=${networkId} contract=${contractAddress ? contractAddress.slice(0, 12) + "…" : "none"} campaignReadable=${campaignReadable} secrets=${secretsPresent} masterDust=${(wallet as any).dust ?? "?"}`,
+  );
+  send(reply, 200, {
+    ok: masterBuilt && campaignReadable && secretsPresent,
+    networkId,
+    contractAddress,
+    campaignReadable,
+    campaign,
+    secretsPresent,
+    tokenswapAddress: store.tokenswapAddress || null,
+    funderPoolReady: store.funderPoolReady,
+    pendingOffers: pendingOffers.length,
+    pendingTokens: pendingTokens.toString(),
+    autoBatchFired: store.autoBatchFired,
+    wallet,
+  });
 });
 
 // ────────────────────────────────────────────────────────────────────────────
@@ -369,6 +430,10 @@ app.post("/api/offers", async (req, reply) => {
     const campaign = await readOnChainCampaign(providers, store.contractAddress);
     if (!campaign) throw new Error("could not read on-chain campaign");
     if (campaign.status !== 0) throw new Error(`sale status is ${campaign.status} (not open)`);
+    // The USDMx color (used by validatePostedOffer) derives from the tokenswap address, which is
+    // in-memory and empty after a restart. Resolve it lazily (reads the on-chain/persisted tokenswap)
+    // rather than feeding an empty string to rawTokenType (→ the cryptic "failed to fill whole buffer").
+    if (!store.tokenswapAddress) store.tokenswapAddress = await getTokenswapAddress();
     const night = (campaign.price * tokens) / campaign.scale; // price is per full token; tokens are base units
     const provenTx = new Uint8Array(Buffer.from(provenHex, "hex"));
     // Validate (deserialize + price + deltas + wellFormed crypto), dedup the offer's
@@ -454,6 +519,9 @@ function handleError(reply: any, e: unknown, where: string): void {
 }
 
 async function bootstrap(): Promise<void> {
+  // Gated secrets are deterministic from the master seed, so re-derive them at boot — a deployed
+  // presale (current or reused) stays settle-able after a restart without a redeploy.
+  store.secrets = derivePresaleSecrets();
   // Resolve the deployed address up front (best-effort).
   try {
     store.contractAddress = readContractAddress();

@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { usePresaleClient } from "../client/context";
+import { approveOrThrow } from "../client/walletPrompt";
+import { useReportBusy } from "../client/busyStore";
 import type { HarnessState, Offer, Wallet } from "../types";
 
 // ── "You", the buyer ─────────────────────────────────────────────────────────
@@ -81,7 +83,11 @@ export function useBuyer(state: HarnessState | null, refresh: () => void, target
       if (!isConnected()) return;
       try {
         const h = await holdingsFor(targetContract);
-        if (!cancelled) setHeldTokens(Number(h.tokens) / scale);
+        if (!cancelled) {
+          const held = Number(h.tokens) / scale;
+          setHeldTokens(held);
+          if (held > 0) setCommittedTokens(0); // settled into holdings → clear the pending indicator
+        }
       } catch {
         /* leave the last known value */
       }
@@ -89,13 +95,17 @@ export function useBuyer(state: HarnessState | null, refresh: () => void, target
     return () => {
       cancelled = true;
     };
-  }, [targetContract, done]);
+    // Re-read holdings when the global sale advances too (a 90% batch settling our commit bumps
+    // tokensSold without a local `done`), so the pending segment clears once it's actually on-chain.
+  }, [targetContract, done, state?.campaign?.tokensSold]);
 
-  // No pre-90% "commit" flow in chain-only — holdings settle immediately on buy.
   const myWallets: Wallet[] = [];
   const myPending: Offer[] = [];
-  const committedTokens = 0;
-  const committedNight = 0;
+  // Optimistic "committed but not yet settled" amount: set the instant a gated (pre-90%) commit is
+  // accepted, cleared once those tokens settle into holdings. Drives the animated pending segment on
+  // the progress bar — it shows what WILL happen, distinct from what's already settled on-chain.
+  const [committedTokens, setCommittedTokens] = useState(0);
+  const committedNight = committedTokens * (state?.campaign?.price ?? 0);
 
   const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -110,6 +120,21 @@ export function useBuyer(state: HarnessState | null, refresh: () => void, target
       setDone(null);
       try {
         const buyable = campaign.threshold90 === 0 || campaign.tokensSold >= campaign.threshold90;
+        // Wallet-style approval before signing (shows what the buyer is committing to).
+        const cost = (campaign.price ?? 0) * qty;
+        await approveOrThrow(
+          {
+            kind: "sign",
+            title: buyable ? "Approve purchase" : "Approve commitment",
+            subtitle: `${campaign.tokenName?.trim() || ticker} presale`,
+            rows: [
+              { label: buyable ? "Buy" : "Commit", value: `${qty.toLocaleString()} ${ticker}` },
+              { label: "Pay", value: `${cost.toLocaleString()} USDMx` },
+            ],
+            approveLabel: "Approve",
+          },
+          buyable ? "Purchase" : "Commitment",
+        );
         if (buyable) {
           // Gate-free / post-90%: the connected wallet builds + proves + submits its OWN
           // exchange directly — it executes immediately.
@@ -123,6 +148,7 @@ export function useBuyer(state: HarnessState | null, refresh: () => void, target
           // into the gated exchange and settles it once the sale reaches 90%.
           if (!client.postOffer) throw new Error("committing offers isn't supported in this mode");
           await client.postOffer(qty, targetContract);
+          setCommittedTokens((c) => c + qty); // optimistic: grow the pending bar segment immediately
           setDone(`Committed ${qty.toLocaleString()} ${ticker} — settles when the sale reaches 90%`);
         }
         refresh();
@@ -171,6 +197,9 @@ export function useBuyer(state: HarnessState | null, refresh: () => void, target
   }, [myWallets, refresh, client]);
 
   const forget = useCallback(() => setIds([]), []);
+
+  // Block the page (via <BusyOverlay>) while any buyer action (commit/buy/cancel) is in flight.
+  useReportBusy(busy || busyId !== null);
 
   return {
     ids,

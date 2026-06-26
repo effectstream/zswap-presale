@@ -5,8 +5,11 @@
 export {
   fetchMidnightConfig,
   connectLocalWallet,
+  listExtensionWallets,
+  connectExtensionWallet,
   type MidnightConfig,
   type ConnectedWallet,
+  type ExtensionWalletOption,
   type NetworkUrls,
 } from "./wallet.ts";
 export {
@@ -26,3 +29,5 @@ export {
   unshield as swapUnshield,
 } from "./tokenswap.ts";
 export { readHoldings, readHoldingsAcross } from "./holdings.ts";
+export { serializeWalletState, type CachedWalletState } from "./facade.ts";
+export { generateMnemonic, mnemonicToSeedHex, isValidMnemonic } from "./mnemonic.ts";

@@ -21,6 +21,7 @@ import { emit } from "./events.ts";
 import { getCompiledContract } from "./contract.ts";
 import { createWitnesses } from "@midnight-preorder/contract-preorder";
 import {
+  networkUrls,
   PRIVATE_STATE_ID,
   SEGMENT,
   tokenXColor,
@@ -86,7 +87,7 @@ export async function buildProvenBuyerOffer(
 
   // A bare offer transaction (no contract call) — unbalanced on its own; it only nets
   // once merged with the contract's `exchange` (which mints TOKENX + banks the NIGHT).
-  const unprovenBuyerTx: any = Transaction.fromParts("undeployed", buyerLegs, undefined, undefined);
+  const unprovenBuyerTx: any = Transaction.fromParts(networkUrls.id, buyerLegs, undefined, undefined);
   const proven = await providers.proofProvider.proveTx(unprovenBuyerTx);
   return proven.serialize() as Uint8Array;
 }
@@ -110,6 +111,11 @@ export function validatePostedOffer(
   contractAddress: string,
 ): { nullifiers: string[]; inputRoots: string[] } {
   if (tokens <= 0n) throw new Error("tokens must be > 0");
+  // Guard: the USDMx color derives from the tokenswap address; an empty one would feed rawTokenType
+  // an empty buffer ("failed to fill whole buffer"). Surface a clear, actionable message instead.
+  if (!store.tokenswapAddress) {
+    throw new Error("operator has no tokenswap (USDMx) address set — deploy a presale (or call /api/tokenswap/config) first");
+  }
   const tx = deserializeProvenBuyerOffer(provenTx); // throws on a malformed / wrong-stage blob
   const TOKENX_COLOR: RawTokenType = tokenXColor(contractAddress);
   const USDMX_COLOR: RawTokenType = tokenXColor(store.tokenswapAddress); // the payment token
@@ -231,7 +237,7 @@ export async function exchangeProvenBuyerOffers(
     "exchange",
   );
   const intent = Intent.new(new Date(Date.now() + 60 * 60_000)).addCall(proto);
-  const exchangeUnproven: any = Transaction.fromParts("undeployed", builtTx.guaranteedOffer, undefined, intent);
+  const exchangeUnproven: any = Transaction.fromParts(networkUrls.id, builtTx.guaranteedOffer, undefined, intent);
 
   // ── Prove the exchange call ALONE (unbalanced), then MERGE the proven buyer offers ──
   emit("exchange", `real-buyer: proving the gated exchange call (totalToken=${totalToken}, totalNight=${totalNight})…`);

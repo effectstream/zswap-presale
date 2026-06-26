@@ -341,6 +341,51 @@ h1, h2, h3, p { margin: 0; }
 @keyframes modal-fade { from { opacity: 0; } to { opacity: 1; } }
 @keyframes modal-pop { from { opacity: 0; transform: translateY(8px) scale(.98); } to { opacity: 1; transform: none; } }
 
+/* ── wallet approval popup (built-in ZSwap Wallet) — MetaMask-style, top-right ── */
+.wprompt__scrim {
+  position: fixed; inset: 0; z-index: 300;
+  display: flex; align-items: flex-start; justify-content: flex-end;
+  padding: 12px 12px 0 0;
+  background: color-mix(in srgb, var(--ink) 18%, transparent);
+  animation: modal-fade .12s ease;
+}
+.wprompt {
+  width: 360px; max-width: calc(100vw - 24px);
+  background: var(--surface); border: 1px solid var(--ink); border-radius: 0;
+  box-shadow: 0 14px 40px rgba(10, 12, 20, 0.22);
+  padding: 0; display: flex; flex-direction: column;
+  animation: wprompt-drop .16s cubic-bezier(.2, .8, .3, 1);
+}
+.wprompt__brand {
+  display: flex; align-items: center; gap: 8px;
+  padding: 12px 14px; border-bottom: 1px solid var(--line);
+}
+.wprompt__logo {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 24px; height: 24px; border-radius: 0;
+  background: var(--accent-soft); color: var(--accent);
+}
+.wprompt__name { font-weight: 700; font-size: 14px; color: var(--ink); }
+.wprompt__title { font-weight: 700; font-size: 16px; color: var(--ink); padding: 14px 16px 0; }
+.wprompt__sub { font-size: 13px; color: var(--ink-2); line-height: 1.45; padding: 6px 16px 0; }
+.wprompt__rows {
+  display: flex; flex-direction: column;
+  margin: 14px 16px 0; border: 1px solid var(--line); border-radius: 0; background: var(--bg-tint);
+}
+.wprompt__row {
+  display: flex; justify-content: space-between; gap: 12px; font-size: 14px;
+  padding: 9px 12px; border-bottom: 1px solid var(--line);
+}
+.wprompt__row:last-child { border-bottom: 0; }
+.wprompt__row-k { color: var(--ink-2); }
+.wprompt__row-v { font-weight: 700; color: var(--ink); }
+.wprompt__actions {
+  display: flex; gap: 10px; padding: 16px; margin-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.wprompt__actions .zs-btn { flex: 1; justify-content: center; border-radius: 0; }
+@keyframes wprompt-drop { from { opacity: 0; transform: translateY(-10px); } to { opacity: 1; transform: none; } }
+
 /* operator forms inside Advanced */
 .form { display: flex; flex-direction: column; gap: 10px; }
 .form__title { font-size: 12.5px; font-weight: 700; color: var(--ink-2); }
@@ -585,10 +630,14 @@ h1, h2, h3, p { margin: 0; }
 .wallet__pill { font-family: var(--font-mono); }
 .wallet__dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); display: inline-block; }
 .wallet__menu {
-  position: absolute; top: calc(100% + 6px); right: 0; z-index: 50; min-width: 220px;
+  position: absolute; top: calc(100% + 6px); right: 0; z-index: 50; width: 360px; max-width: 94vw;
   background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 6px;
   box-shadow: 0 10px 30px rgba(10,12,20,0.12); display: flex; flex-direction: column; gap: 2px;
 }
+/* Keep every copyable value in the menu on ONE line (the global .copytext .mono uses break-all,
+   which is right for the full-address diag rows but wraps the short hashes here). */
+.wallet__menu .copytext { max-width: 100%; }
+.wallet__menu .copytext .mono { word-break: normal; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .wallet__head { font-size: 11.5px; font-weight: 700; color: var(--ink-3); padding: 6px 8px 4px; text-transform: capitalize; }
 .wallet__item {
   text-align: left; background: none; border: 0; border-radius: 8px; padding: 8px 9px; font-size: 13px;
@@ -607,3 +656,67 @@ h1, h2, h3, p { margin: 0; }
   .explore { grid-template-columns: 1fr; }
   .explore__list { position: static; }
 }
+
+/* ── [a] global busy overlay — blocks the page during any wallet action ── */
+/* z-index 250 sits ABOVE the page/appbar/modal but BELOW the wallet approval popup
+   (.wprompt__scrim is 300): an action sets busy=true before showing its approval prompt,
+   so the prompt must stay clickable on top of the dimmed page. */
+.busy {
+  position: fixed; inset: 0; z-index: 250;
+  display: flex; align-items: center; justify-content: center;
+  background: rgba(10, 12, 20, 0.45); backdrop-filter: blur(2px);
+  cursor: progress;
+}
+.busy__box {
+  display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 14px;
+  padding: 28px 34px; box-shadow: 0 12px 40px rgba(10, 12, 20, 0.25); max-width: 320px;
+}
+.busy__spinner {
+  width: 34px; height: 34px; border-radius: 50%;
+  border: 3px solid var(--accent-soft); border-top-color: var(--accent);
+  animation: busy-spin .8s linear infinite;
+}
+@keyframes busy-spin { to { transform: rotate(360deg); } }
+.busy__label { font-weight: 700; font-size: 15px; color: var(--ink); }
+.busy__hint { font-size: 12.5px; color: var(--ink-3); }
+
+/* ── [b] pending (committed-but-settling) progress segment ── */
+.prog__fill--pending {
+  position: absolute; top: 0; bottom: 0; height: 100%;
+  border-radius: 0 4px 4px 0; opacity: .72;
+  background-color: var(--accent);
+  background-image: repeating-linear-gradient(
+    45deg, rgba(255, 255, 255, .5) 0, rgba(255, 255, 255, .5) 5px, transparent 5px, transparent 10px);
+  animation: prog-stripe 1s linear infinite;
+}
+@keyframes prog-stripe { from { background-position: 0 0; } to { background-position: 28px 0; } }
+.prog__pending-amt { color: var(--accent); font-weight: 600; }
+
+/* ── [c] wallet detail: token-address copy, the three addresses, reveal secret key ── */
+.wallet__tokaddr { font-size: 11px; opacity: .7; }
+.wallet__addrs {
+  padding: 8px 12px; border-bottom: 1px solid var(--line-2);
+  display: flex; flex-direction: column; gap: 6px;
+}
+.wallet__addrrow { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: nowrap; }
+.wallet__addrlabel { flex: 0 0 auto; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--ink-3); }
+.wallet__addrrow .copytext { flex: 0 1 auto; min-width: 0; justify-content: flex-end; }
+.wallet__seed { margin-top: 4px; display: flex; flex-direction: column; gap: 6px; }
+.wallet__seedwarn {
+  display: flex; align-items: center; gap: 6px; font-size: 11px; line-height: 1.3;
+  color: var(--warn); background: var(--warn-soft); border-radius: 8px; padding: 6px 8px;
+}
+.wallet__phrase {
+  list-style: none; margin: 0; padding: 8px; display: grid; grid-template-columns: repeat(3, 1fr);
+  gap: 5px 8px; background: var(--surface-2); border: 1px solid var(--line); border-radius: 8px;
+  font-family: var(--font-mono); font-size: 12px; color: var(--ink);
+}
+.wallet__phrase li { display: flex; align-items: baseline; gap: 5px; white-space: nowrap; overflow: hidden; }
+.wallet__phrase-n { color: var(--ink-3); font-size: 10px; min-width: 14px; text-align: right; flex: 0 0 auto; }
+.wallet__seedactions { display: flex; gap: 16px; }
+.wallet__seedtoggle {
+  align-self: flex-start; background: none; border: none; padding: 2px 0; cursor: pointer;
+  font-size: 12px; font-weight: 600; color: var(--accent);
+}
+.wallet__seedtoggle:hover { text-decoration: underline; }

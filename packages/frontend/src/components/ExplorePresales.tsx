@@ -8,7 +8,7 @@ import { Icon } from "./icons";
 import { ChainDetails, WithdrawControl } from "./PresaleCard";
 import { Coin, fmt, Modal, Mono, Progress, shortHash, StatusBadge, Tip, tokenMeta } from "./primitives";
 
-const POLL_MS = 5000;
+const POLL_MS = 60_000; // refetch campaigns once a minute (light on the node/indexer)
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /**
@@ -276,10 +276,11 @@ function PresaleDetail({
       </div>
 
       <p className="pcard__desc">
-        A fixed-price, shielded {meta.name} sale on Midnight. {fmt(price)} USDMx per {meta.ticker};{" "}
-        {released
-          ? "the banked USDMx is released to the owner once the sale reaches 100%."
-          : "the banked USDMx stays locked in the contract forever."}
+        {soldOut || campaign.status === 1
+          ? "This presale is closed."
+          : campaign.threshold90 > 0 && sold >= campaign.threshold90
+            ? "This presale is almost finished — grab the last available tokens!"
+            : "This sale is in progress — commit today and get your tokens as soon as they mint!"}
       </p>
 
       <div className="statgrid">
@@ -300,6 +301,7 @@ function PresaleDetail({
       <Progress
         value={sold}
         max={target}
+        pending={buyer.committedTokens}
         marker={campaign.threshold90 > 0 ? campaign.threshold90 : undefined}
         markerLabel={`90% self-serve threshold (${fmt(campaign.threshold90)} ${meta.ticker})`}
         unit={meta.ticker}

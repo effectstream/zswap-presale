@@ -28,7 +28,7 @@ import {
   compileTokenswapContract,
   TOKENSWAP_PRIVATE_STATE_ID,
 } from "../core/index.ts";
-import { buildBrowserProviders } from "./providers.ts";
+import { buildBrowserProviders, buildConnectorProviders } from "./providers.ts";
 import type { ConnectedWallet, MidnightConfig } from "./wallet.ts";
 
 const TS_PSID = TOKENSWAP_PRIVATE_STATE_ID;
@@ -130,6 +130,28 @@ async function mintSelfContained(
   circuitId: "mintShielded" | "mintUnshielded",
   args: unknown[],
 ): Promise<{ txHash: string }> {
+  // Extension wallet: the EXTENSION proves the call (it holds the keys), but balancing +
+  // finalization go through our BATCHER — exactly like the local path below — so the buyer
+  // never pays DUST/NIGHT (the operator sponsors it). The mint is self-contained (the contract
+  // creates the recipient output), so the proven tx is token-balanced and the batcher only adds
+  // DUST. cp.prove() yields Transaction<SignatureEnabled, Proof, PreBinding> = the "unbound"
+  // stage submitViaBalancer ships.
+  if (wallet.kind === "extension") {
+    const cp = buildConnectorProviders(wallet, cfg);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const psp = cp.privateStateProvider as any;
+    psp.setContractAddress?.(cfg.contractAddress);
+    await psp.set(TS_PSID, {});
+    const compiledContract = compileTokenswapContract();
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const callData: any = await createUnprovenCallTx(cp as never, {
+      compiledContract, circuitId, contractAddress: cfg.contractAddress, privateStateId: TS_PSID, args,
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    } as any);
+    const proven = await cp.prove(callData.private.unprovenTx);
+    const txHash = await submitViaBalancer(proven);
+    return { txHash };
+  }
   const { providers, callData } = await buildCall(wallet, cfg, circuitId, args);
   const unproven = callData.private.unprovenTx;
   const proven = await providers.proofProvider.proveTx(unproven);

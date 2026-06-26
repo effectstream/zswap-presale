@@ -20,6 +20,7 @@ import { getCompiledContract } from "./contract.ts";
 import { createWitnesses } from "@midnight-preorder/contract-preorder";
 import {
   BATCH_LIMIT,
+  networkUrls,
   PRIVATE_STATE_ID,
   SEGMENT,
   tokenXColor,
@@ -201,7 +202,7 @@ async function exchangeOneBatch(
   const exchangeGuaranteedOffer: UnprovenOffer | undefined = builtTx.guaranteedOffer;
   const exchangeIntent = Intent.new(callTtl).addCall(exchangeProto);
   const exchangeUnproven: any = Transaction.fromParts(
-    "undeployed",
+    networkUrls.id, // NOT hardcoded "undeployed" — the batcher rejects a tx whose network id != its own (Preview)
     exchangeGuaranteedOffer,
     undefined,
     exchangeIntent,

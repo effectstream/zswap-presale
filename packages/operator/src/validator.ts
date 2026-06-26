@@ -19,10 +19,11 @@
 import { LedgerState, WellFormedStrictness } from "@midnight-ntwrk/ledger-v8";
 import { Buffer } from "node:buffer";
 
-// Our offers are built with `Transaction.fromParts("undeployed", …)` (see real-buyer.ts
-// and engine/browser/exchange.ts), so the blank ref state's network id must match.
-// (Mainnet is out of scope; if it lands, the offer construction + this id switch together.)
-const NETWORK_ID = "undeployed";
+// Offers are built with `Transaction.fromParts(<networkId>, …)` (see real-buyer.ts and
+// engine/browser/exchange.ts) using the ACTUAL network — so the blank ref state's network id
+// must match it, else wellFormed throws "invalid network ID - expect '…' found '…'". Derive it
+// from the env (same source as midnight.ts setNetworkId): "preview" on Preview, "undeployed" in dev.
+const NETWORK_ID = process.env.MIDNIGHT_NETWORK_ID || "undeployed";
 let blankCache: LedgerState | null = null;
 
 export function getBlankRefState(): LedgerState {

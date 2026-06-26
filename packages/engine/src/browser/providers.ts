@@ -68,6 +68,15 @@ export async function readContractLedger(cfg: MidnightConfig): Promise<LedgerSum
 
 /** Full provider stack for the connected local wallet (used by the write path). */
 export function buildBrowserProviders(wallet: ConnectedWallet, cfg: MidnightConfig) {
+  // The write path (buy/commit/faucet) is built on the local seed facade's secret keys +
+  // manual offer construction, which a browser-extension wallet doesn't expose. Driving those
+  // flows through the connector (makeIntent/getProvingProvider) is a separate phase — fail
+  // clearly here rather than crashing on the missing facade.
+  if (wallet.kind === "extension") {
+    throw new Error(
+      "Buying/faucet via a browser-extension wallet isn't supported yet — connecting + viewing balances works; transacting is coming soon.",
+    );
+  }
   setNetworkId(cfg.networkId as never);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const wr = wallet.walletResult as any;
@@ -109,6 +118,78 @@ export function buildBrowserProviders(wallet: ConnectedWallet, cfg: MidnightConf
     proofProvider: httpClientProofProvider(cfg.proofServer, zkConfigProvider),
     walletProvider: adapter,
     midnightProvider: adapter,
+  };
+}
+
+/** Hex-serialize a ledger tx for the connector (DApp-connector) boundary. PLAIN hex, NO "0x"
+    prefix — the wallet decodes with Buffer.from(str, "hex"), which yields empty bytes on a "0x…"
+    string (the 'x' is not a hex digit) → "expected header tag …, got ''". */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const txToHex = (tx: any): string =>
+  Array.from(tx.serialize() as Uint8Array, (x: number) => x.toString(16).padStart(2, "0")).join("");
+
+/**
+ * Connector-backed provider stack for an EXTENSION wallet (DApp connector). It can BUILD the
+ * unproven contract call (public keys + indexer + private state), then delegate prove / balance
+ * / submit to the extension — which holds the secret keys and adds the buyer's coin inputs +
+ * outputs + DUST itself. No secret keys are ever exposed.
+ *
+ * FIRST CUT: the three connector calls below (prove → balanceUnsealedTransaction →
+ * submitTransaction) can only be validated against a REAL extension (not headless), so the exact
+ * prove() signature + the serialize/deserialize across the boundary are the likely iteration points.
+ */
+export function buildConnectorProviders(wallet: ConnectedWallet, cfg: MidnightConfig) {
+  setNetworkId(cfg.networkId as never);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const api = wallet.connectorApi as any;
+  if (!api) throw new Error("no connector API on the extension wallet");
+  const zkConfigProvider = new FetchZkConfigProvider(window.location.origin, fetch.bind(window));
+  // Minimal wallet provider — public keys only — enough to BUILD the unproven call.
+  const walletProvider = {
+    getCoinPublicKey: () => wallet.coinPublicKey,
+    getEncryptionPublicKey: () => wallet.encryptionPublicKey,
+  };
+  return {
+    api,
+    zkConfigProvider,
+    publicDataProvider: indexerPublicDataProvider(cfg.indexer, cfg.indexerWS),
+    privateStateProvider: levelPrivateStateProvider({
+      privateStateStoreName: "presale-private-state",
+      privateStoragePasswordProvider: async () => "EffectstreamStorage1!",
+      accountId: wallet.shieldedAddress ?? wallet.unshieldedAddress,
+    } as never),
+    walletProvider,
+    midnightProvider: walletProvider,
+    /** Prove an unproven ledger tx via the extension's proving provider (its own proof server). */
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    async prove(unproven: any) {
+      const pp = await api.getProvingProvider(zkConfigProvider);
+      // Ledger's Transaction.prove(provider, costModel) needs BOTH args — the same way the
+      // http-client proof provider does it (CostModel.initialCostModel()). Omitting the cost
+      // model surfaces as "expected instance of _CostModel" from the WASM binding.
+      const { CostModel } = await import("@midnight-ntwrk/ledger-v8");
+      return unproven.prove(pp, CostModel.initialCostModel());
+    },
+    /**
+     * Let the wallet fold the buyer's coin legs (e.g. the USDMx input + the received-token output
+     * + change) to balance the SHIELDED tokens, but DO NOT pay fees (payFees:false) — so the tx
+     * stays unbound and our batcher can add DUST + bind + submit (the buyer never pays DUST). Returns
+     * the balanced tx as a hex string (wallet format, no "0x"). HYPOTHESIS: payFees:false leaves the
+     * tx PreBinding; if the wallet binds it anyway, the batcher's unbound-deserialize will reject it
+     * and we switch to payFees:true + submitTransaction (buyer-pays-DUST).
+     */
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    async balanceTokensNoDust(provenTx: any): Promise<string> {
+      const { tx } = await api.balanceUnsealedTransaction(txToHex(provenTx), { payFees: false });
+      return tx;
+    },
+    /** Fallback: wallet balances + pays DUST + submits directly (buyer pays fees). */
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    async balanceAndSubmit(provenTx: any): Promise<string> {
+      const { tx: balanced } = await api.balanceUnsealedTransaction(txToHex(provenTx), { payFees: true });
+      await api.submitTransaction(balanced);
+      return "(submitted via extension wallet)";
+    },
   };
 }
 

@@ -24,12 +24,19 @@ import {
   checkImbalances,
   compilePresaleContract,
 } from "../core/index.ts";
-import { buildBrowserProviders } from "./providers.ts";
+import { buildBrowserProviders, buildConnectorProviders } from "./providers.ts";
 import type { ConnectedWallet, MidnightConfig } from "./wallet.ts";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 async function submitViaBalancer(provenTx: any): Promise<string> {
   const hex = "0x" + Array.from(provenTx.serialize() as Uint8Array, (x: number) => x.toString(16).padStart(2, "0")).join("");
+  return submitHexViaBalancer(hex);
+}
+
+/** Ship an already-serialized PROVEN, UNBOUND tx hex to the batcher (DUST + bind + submit).
+    Accepts the wallet's hex (no "0x") or our own ("0x"); the batcher wants the "0x" form. */
+async function submitHexViaBalancer(txHex: string): Promise<string> {
+  const hex = txHex.startsWith("0x") ? txHex : "0x" + txHex;
   const body = {
     data: {
       address: "operator",
@@ -65,6 +72,15 @@ export async function buildBuyerOffer(
   totalNight: bigint,
   tokenswapAddress: string,
 ): Promise<{ provenTxHex: string; shieldedAddress: string | undefined; imbalances: { night: string; token: string } }> {
+  // Browser-extension wallet: it can't expose secret keys, so it can't build the raw
+  // localState.spend offer the seed wallet does. The connector's makeIntent is the swap-init
+  // primitive — "an unbalanced intent containing desired inputs and outputs" — exactly the
+  // buyer's offer: spend `totalNight` USDMx, receive `totalToken` TOKENX (no matching input;
+  // the operator's gated exchange fills it on merge). The wallet proves its own spend; the
+  // operator merges + the batcher pays DUST.
+  if (wallet.kind === "extension") {
+    return buildBuyerOfferViaConnector(wallet, cfg, totalToken, totalNight, tokenswapAddress);
+  }
   const providers = buildBrowserProviders(wallet, cfg);
   const TOKENX_COLOR = tokenXColor(cfg.contractAddress); // the sold token (presale-minted)
   const USDMX_COLOR = tokenXColor(tokenswapAddress);     // the payment token (tokenswap-minted)
@@ -98,7 +114,7 @@ export async function buildBuyerOffer(
   // operator merges it with the contract's `exchange`. Confirm the buyer's own deltas:
   // USDMx surplus +totalNight (input net of change), TOKENX deficit -totalToken.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const unproven: any = Transaction.fromParts("undeployed", buyerLegs, undefined, undefined);
+  const unproven: any = Transaction.fromParts(cfg.networkId, buyerLegs, undefined, undefined);
   const seg = checkImbalances(unproven, SEGMENT, USDMX_COLOR, TOKENX_COLOR);
   if (seg.a !== totalNight) throw new Error(`buyer USDMx delta ${seg.a} != +${totalNight}`);
   if (seg.b !== -totalToken) throw new Error(`buyer TOKENX delta ${seg.b} != -${totalToken}`);
@@ -112,6 +128,46 @@ export async function buildBuyerOffer(
   };
 }
 
+/**
+ * Extension equivalent of buildBuyerOffer (gated commit). Uses the connector's makeIntent to
+ * build the buyer's UNBALANCED USDMx→TOKENX swap offer (spend USDMx input, receive self-addressed
+ * TOKENX output — no matching input, so it only nets when the operator merges the gated exchange).
+ * payFees:false so no DUST is folded in (the operator/batcher sponsor it). Returns the serialized
+ * proven offer hex to POST to /api/offers, exactly like the seed-wallet path.
+ *
+ * SPIKE: makeIntent's exact output (proven? which segment?) can only be validated against a REAL
+ * extension. The operator's validatePostedOffer requires it to deserialize as
+ * Transaction<SignatureEnabled,Proof,PreBinding> with SEGMENT-0 deltas {USDMx:+night, TOKENX:-tokens};
+ * if makeIntent puts the legs in a non-zero intent segment, that check will reject it and we adapt.
+ */
+async function buildBuyerOfferViaConnector(
+  wallet: ConnectedWallet,
+  cfg: MidnightConfig,
+  totalToken: bigint,
+  totalNight: bigint,
+  tokenswapAddress: string,
+): Promise<{ provenTxHex: string; shieldedAddress: string | undefined; imbalances: { night: string; token: string } }> {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const api = wallet.connectorApi as any;
+  if (!api) throw new Error("no connector API on the extension wallet");
+  const recipient = wallet.shieldedAddressBech32;
+  if (!recipient) throw new Error("extension wallet has no shielded (bech32) address for the token output");
+  const USDMX_COLOR = String(tokenXColor(tokenswapAddress)); // payment token (raw hex)
+  const TOKENX_COLOR = String(tokenXColor(cfg.contractAddress)); // sold token (raw hex)
+
+  const { tx } = await api.makeIntent(
+    [{ kind: "shielded", type: USDMX_COLOR, value: totalNight }],
+    [{ kind: "shielded", type: TOKENX_COLOR, value: totalToken, recipient }],
+    { intentId: "random", payFees: false },
+  );
+  const provenTxHex = String(tx).replace(/^0x/, "");
+  return {
+    provenTxHex,
+    shieldedAddress: recipient,
+    imbalances: { night: totalNight.toString(), token: (-totalToken).toString() },
+  };
+}
+
 /** Build + prove + submit a single-buyer NIGHT→TOKENX exchange, client-side. */
 export async function buildProveSubmitExchange(
   wallet: ConnectedWallet,
@@ -120,6 +176,11 @@ export async function buildProveSubmitExchange(
   totalNight: bigint,
   tokenswapAddress: string,
 ): Promise<{ txHash: string; imbalances: { night: string; token: string } }> {
+  // Browser-extension wallet (preview+): the extension proves + balances + submits; it holds the
+  // keys, so we build the exchange() call and let it add the buyer's USDMx input + token output.
+  if (wallet.kind === "extension") {
+    return exchangeViaConnector(wallet, cfg, totalToken, totalNight);
+  }
   const providers = buildBrowserProviders(wallet, cfg);
   const contractAddress = cfg.contractAddress;
   const TOKENX_COLOR = tokenXColor(contractAddress);   // the sold token (presale-minted)
@@ -176,7 +237,7 @@ export async function buildProveSubmitExchange(
   );
   const intent = Intent.new(new Date(Date.now() + 60 * 60_000)).addCall(proto);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const unproven: any = Transaction.fromParts("undeployed", builtTx.guaranteedOffer, undefined, intent);
+  const unproven: any = Transaction.fromParts(cfg.networkId, builtTx.guaranteedOffer, undefined, intent);
 
   // 4) Fold the buyer's USDMx input + self-addressed TOKENX output into segment 0.
   //    The buyer mints USDMx on demand (the Faucet), so it spends ANY USDMx coin worth
@@ -215,4 +276,66 @@ export async function buildProveSubmitExchange(
   const proven = await providers.proofProvider.proveTx(unproven);
   const txHash = await submitViaBalancer(proven);
   return { txHash, imbalances: { night: seg.a.toString(), token: seg.b.toString() } };
+}
+
+/**
+ * Gate-free / post-90% buy via a browser-EXTENSION wallet (DApp connector). Builds the same
+ * guaranteed-only exchange() call but WITHOUT folding the buyer's legs manually (no key access).
+ * Instead: the extension PROVES the call, then the wallet folds the buyer's USDMx input + the
+ * received-token output to balance the shielded tokens (payFees:false — no DUST), and the still-
+ * unbound tx is shipped to our BATCHER for DUST + bind + submit — so the buyer never pays DUST,
+ * exactly like the local path. (If payFees:false turns out to bind the tx, the batcher will reject
+ * it and we fall back to cp.balanceAndSubmit, i.e. the buyer pays their own DUST.)
+ */
+async function exchangeViaConnector(
+  wallet: ConnectedWallet,
+  cfg: MidnightConfig,
+  totalToken: bigint,
+  totalNight: bigint,
+): Promise<{ txHash: string; imbalances: { night: string; token: string } }> {
+  const cp = buildConnectorProviders(wallet, cfg);
+  const contractAddress = cfg.contractAddress;
+
+  // Zero-secret private state (gate-free needs no auth).
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const psp = cp.privateStateProvider as any;
+  psp.setContractAddress?.(contractAddress);
+  await psp.set(PRESALE_PRIVATE_STATE_ID, { intermediarySecret: new Uint8Array(32), ownerSecret: new Uint8Array(32) });
+
+  const compiledContract = compilePresaleContract();
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const exchangeData: any = await createUnprovenCallTx(cp as never, {
+    compiledContract,
+    circuitId: "exchange",
+    contractAddress,
+    privateStateId: PRESALE_PRIVATE_STATE_ID,
+    args: [totalToken, totalNight],
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  } as any);
+  const builtTx = exchangeData.private.unprovenTx;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const partitioned: any[] = exchangeData.public.partitionedTranscript ?? [];
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const transcript: any = partitioned[0] ?? partitioned[1];
+  if (!transcript) throw new Error("exchange produced no transcript");
+
+  const onChainState = await cp.publicDataProvider.queryContractState(contractAddress);
+  if (!onChainState) throw new Error("could not query contract state");
+  const lcs = LedgerContractState.deserialize(onChainState.serialize());
+  const exchangeOp = lcs.operation("exchange");
+  if (!exchangeOp) throw new Error("exchange operation not found");
+  const proto = new ContractCallPrototype(
+    contractAddress, "exchange", exchangeOp, transcript, undefined,
+    exchangeData.private.privateTranscriptOutputs, exchangeData.private.input, exchangeData.private.output,
+    communicationCommitmentRandomness(), "exchange",
+  );
+  const intent = Intent.new(new Date(Date.now() + 60 * 60_000)).addCall(proto);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const unproven: any = Transaction.fromParts(cfg.networkId, builtTx.guaranteedOffer, undefined, intent);
+
+  const proven = await cp.prove(unproven);
+  // Wallet folds the buyer's USDMx input + received-token output (no DUST) → batcher adds DUST + submits.
+  const balancedHex = await cp.balanceTokensNoDust(proven);
+  const txHash = await submitHexViaBalancer(balancedHex);
+  return { txHash, imbalances: { night: "0", token: "0" } };
 }

@@ -24,12 +24,16 @@ export function PresaleCard({ state, refresh, buyer }: { state: HarnessState | n
   const raised = campaign?.nightReceived ?? 0;
   const released = campaign?.nightMode === 1;
 
-  const tagline = campaign
-    ? `A fixed-price, shielded ${meta.name} sale on Midnight. ${fmt(price)} USDMx per ${meta.ticker}; ` +
-      (released
-        ? "the banked USDMx is released to the owner once the sale reaches 100%."
-        : "the banked USDMx stays locked in the contract forever.")
-    : "No presale is deployed yet. Open Advanced below to configure and deploy one.";
+  // Plain-language status line (replaces the dense mechanics blurb).
+  const closed = campaign?.status === 1;
+  const almostDone = campaign?.status === 0 && threshold90 > 0 && sold >= threshold90;
+  const tagline = !campaign
+    ? "No presale is deployed yet. Open Advanced below to configure and deploy one."
+    : closed
+      ? "This presale is closed."
+      : almostDone
+        ? "This presale is almost finished — grab the last available tokens!"
+        : "This sale is in progress — commit today and get your tokens as soon as they mint!";
 
   return (
     <section className="zs-card pcard">
@@ -60,6 +64,7 @@ export function PresaleCard({ state, refresh, buyer }: { state: HarnessState | n
       <Progress
         value={sold}
         max={target}
+        pending={buyer.committedTokens}
         marker={threshold90 > 0 ? threshold90 : undefined}
         markerLabel={`90% self-serve threshold (${fmt(threshold90)} ${meta.ticker})`}
         unit={meta.ticker}

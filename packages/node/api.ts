@@ -94,6 +94,9 @@ export const apiRouter: StartConfigApiRouter = async function (
       indexerUri: midnightNetworkConfig.indexer,
       indexerWsUri: midnightNetworkConfig.indexerWS,
       proofServerUri: midnightNetworkConfig.proofServer,
+      // The substrate node RPC — the built-in browser wallet needs it to sync + operate
+      // (the buyer's own facade). On real networks this is the public RPC.
+      nodeUri: midnightNetworkConfig.node,
       networkId: midnightNetworkConfig.id,
     };
   });

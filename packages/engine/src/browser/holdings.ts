@@ -5,11 +5,29 @@
 import { firstValue, NIGHT_COLOR, tokenXColor } from "../core/index.ts";
 import type { ConnectedWallet } from "./wallet.ts";
 
+const norm = (t: string) => t.replace(/^0x/, "").toLowerCase();
+
+/** Look up a color's balance in a connector's getShieldedBalances() record (0x-insensitive). */
+function balOf(balances: Record<string, unknown>, color: string): bigint {
+  const want = norm(color);
+  for (const [k, v] of Object.entries(balances ?? {})) {
+    if (norm(k) === want) return BigInt(v as any);
+  }
+  return 0n;
+}
+
 /** Sum the wallet's NIGHT + the given contract's TOKENX from its live facade state. */
 export async function readHoldings(
   wallet: ConnectedWallet,
   contractAddress: string,
 ): Promise<{ night: bigint; tokens: bigint }> {
+  // Extension wallet: read balances via the connector (no facade/secret keys exposed).
+  if (wallet.kind === "extension") {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const api = wallet.connectorApi as any;
+    const bal = (await api.getShieldedBalances()) as Record<string, unknown>;
+    return { night: balOf(bal, NIGHT_COLOR), tokens: balOf(bal, tokenXColor(contractAddress)) };
+  }
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const facade = wallet.walletFacade as any;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -32,6 +50,18 @@ export async function readHoldingsAcross(
   wallet: ConnectedWallet,
   contractAddresses: string[],
 ): Promise<{ night: bigint; tokens: Record<string, bigint> }> {
+  // Extension wallet: balances via the connector.
+  if (wallet.kind === "extension") {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const api = wallet.connectorApi as any;
+    const bal = (await api.getShieldedBalances()) as Record<string, unknown>;
+    const tokens: Record<string, bigint> = {};
+    for (const addr of contractAddresses) {
+      const sum = balOf(bal, tokenXColor(addr));
+      if (sum > 0n) tokens[addr] = sum;
+    }
+    return { night: balOf(bal, NIGHT_COLOR), tokens };
+  }
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const facade = wallet.walletFacade as any;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
