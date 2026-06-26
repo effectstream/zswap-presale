@@ -6,7 +6,7 @@ import type { StartConfigGameStateTransitions } from "@effectstream/runtime";
 
 import { Buffer } from "node:buffer";
 
-import { upsertCampaign, insertExchangeSnapshot, insertSpentNullifier } from "@midnight-preorder/database";
+import { upsertCampaign, insertExchangeSnapshot, insertSpentNullifier, deleteOfferByNullifier } from "@midnight-preorder/database";
 
 import { grammar } from "./grammar.ts";
 import { decodeCampaignState } from "./campaign-logic.ts";
@@ -109,6 +109,16 @@ stm.addStateTransition("midnight-nullifier", function* (data) {
     return;
   }
   yield* World.resolve(insertSpentNullifier, { nullifier, height: data.blockHeight });
+
+  // Reap: if a pending durable offer is backed by this now-spent coin, hard-delete it (CASCADE clears
+  // its offer_nullifiers rows). Keeps the operator's DB-backed pending set chain-accurate — a coin
+  // spent elsewhere can't still count toward the 90% batch. canonHex above matches the engine's
+  // collectNullifiers, so offer_nullifiers compares equal to this spent nullifier.
+  const reaped = yield* World.resolve(deleteOfferByNullifier, { nullifier });
+  if (reaped.length > 0) {
+    console.log(`[PRESALE] reaped offer ${reaped[0].id} — input nullifier ${nullifier.slice(0, 16)}… spent at block ${data.blockHeight}`);
+    emitAppEvent({ type: "offer_reaped", offerId: reaped[0].id, nullifier });
+  }
 });
 
 export const gameStateTransitions: StartConfigGameStateTransitions = function* (
