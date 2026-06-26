@@ -21,6 +21,7 @@ import { emit } from "./events.ts";
 import { getCompiledContract } from "./contract.ts";
 import { checkImbalances } from "./exchange.ts";
 import {
+  networkUrls,
   PRIVATE_STATE_ID,
   SEGMENT,
   NIGHT_COLOR,
@@ -195,7 +196,7 @@ async function cancelOne(
   const cancelGuaranteedOffer: UnprovenOffer | undefined = builtTx.guaranteedOffer;
   const cancelIntent = Intent.new(callTtl).addCall(cancelProto);
   const cancelUnproven: any = Transaction.fromParts(
-    "undeployed",
+    networkUrls.id,
     cancelGuaranteedOffer,
     undefined,
     cancelIntent,

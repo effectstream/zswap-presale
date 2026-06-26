@@ -15,6 +15,7 @@ import { emit } from "./events.ts";
 import { getCompiledContract } from "./contract.ts";
 import { createWitnesses } from "@midnight-preorder/contract-preorder";
 import {
+  networkUrls,
   PRIVATE_STATE_ID,
   readOnChainCampaign,
   submitViaBalancer,
@@ -103,7 +104,7 @@ export async function withdraw(): Promise<WithdrawResult> {
   const withdrawGuaranteedOffer: UnprovenOffer | undefined = builtTx.guaranteedOffer;
   const withdrawIntent = Intent.new(callTtl).addCall(withdrawProto);
   const withdrawUnproven: any = Transaction.fromParts(
-    "undeployed",
+    networkUrls.id,
     withdrawGuaranteedOffer,
     undefined,
     withdrawIntent,

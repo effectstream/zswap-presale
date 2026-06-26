@@ -114,7 +114,7 @@ export async function buildBuyerOffer(
   // operator merges it with the contract's `exchange`. Confirm the buyer's own deltas:
   // USDMx surplus +totalNight (input net of change), TOKENX deficit -totalToken.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const unproven: any = Transaction.fromParts("undeployed", buyerLegs, undefined, undefined);
+  const unproven: any = Transaction.fromParts(cfg.networkId, buyerLegs, undefined, undefined);
   const seg = checkImbalances(unproven, SEGMENT, USDMX_COLOR, TOKENX_COLOR);
   if (seg.a !== totalNight) throw new Error(`buyer USDMx delta ${seg.a} != +${totalNight}`);
   if (seg.b !== -totalToken) throw new Error(`buyer TOKENX delta ${seg.b} != -${totalToken}`);
@@ -237,7 +237,7 @@ export async function buildProveSubmitExchange(
   );
   const intent = Intent.new(new Date(Date.now() + 60 * 60_000)).addCall(proto);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const unproven: any = Transaction.fromParts("undeployed", builtTx.guaranteedOffer, undefined, intent);
+  const unproven: any = Transaction.fromParts(cfg.networkId, builtTx.guaranteedOffer, undefined, intent);
 
   // 4) Fold the buyer's USDMx input + self-addressed TOKENX output into segment 0.
   //    The buyer mints USDMx on demand (the Faucet), so it spends ANY USDMx coin worth
