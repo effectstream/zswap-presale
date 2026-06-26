@@ -43,6 +43,17 @@ function saveMnemonic(network: string, mnemonic: string): void {
   }
 }
 
+/** Whether THIS network already has a persisted wallet (a stored phrase or a legacy hex seed). Used
+    to decide whether to offer "import a recovery phrase" — only worth suggesting to a fresh user who
+    has no wallet yet; a returning user's connect just reuses the one they already have. */
+export function hasStoredWallet(network: string): boolean {
+  try {
+    return localStorage.getItem(mnemonicKey(network)) != null || localStorage.getItem(seedKey(network)) != null;
+  } catch {
+    return false;
+  }
+}
+
 /** The active wallet's seed (hex) — the connected wallet's seed. Used by the dev faucet. */
 export function getSeed(): string | null {
   return connected?.seed ?? null;
@@ -204,6 +215,26 @@ export async function getWallet(cfg: MidnightConfig): Promise<ConnectedWallet> {
       throw e;
     });
   return connecting;
+}
+
+/**
+ * Import an EXISTING wallet from its 12/24-word BIP39 recovery phrase (e.g. a Lace wallet's phrase),
+ * replacing any currently-connected wallet. The phrase is validated, persisted for this network, and
+ * connected via the same path as `getWallet` (so its seed/keys + holdings are identical to that wallet
+ * in Lace — same phrase → same shielded address). Throws on an invalid phrase.
+ */
+export async function importMnemonic(cfg: MidnightConfig, phrase: string): Promise<ConnectedWallet> {
+  const { isValidMnemonic } = await import("@midnight-preorder/engine/browser");
+  const mnemonic = phrase.trim().replace(/\s+/g, " ").toLowerCase();
+  if (!isValidMnemonic(mnemonic)) {
+    throw new Error("Invalid recovery phrase — enter the 12 or 24 BIP39 words, separated by single spaces.");
+  }
+  // Tear down any active wallet (stops its facade + clears connected/connecting) WITHOUT forgetting —
+  // then overwrite the stored phrase with the imported one, so getWallet() below loads THIS wallet.
+  disconnect();
+  activeNetwork = cfg.networkId;
+  saveMnemonic(cfg.networkId, mnemonic);
+  return getWallet(cfg);
 }
 
 /** Browser-extension Midnight wallets currently injected (for the connect menu). */

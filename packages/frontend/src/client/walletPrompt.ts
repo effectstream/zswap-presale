@@ -17,6 +17,11 @@ export interface WalletPromptRequest {
   subtitle?: string;
   rows: PromptRow[];
   approveLabel: string;
+  /** Connect-only: when true, the popup also offers "import an existing recovery phrase" (shown to a
+      fresh user with no wallet yet). `onImport` connects the imported wallet; the modal then resolves
+      this request as approved. Rejects with a readable message on an invalid phrase. */
+  allowImport?: boolean;
+  onImport?: (phrase: string) => Promise<void>;
 }
 
 let current: WalletPromptRequest | null = null;
