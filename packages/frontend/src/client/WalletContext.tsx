@@ -4,7 +4,7 @@
 // reuse the same cached connection from walletStore.
 
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
-import { getWallet, walletAddress, isConnected, disconnect as storeDisconnect } from "./walletStore";
+import { getWallet, importMnemonic, hasStoredWallet, walletAddress, isConnected, disconnect as storeDisconnect } from "./walletStore";
 import { requestApproval } from "./walletPrompt";
 
 export interface WalletState {
@@ -58,6 +58,12 @@ export function WalletProvider({ children }: { children: ReactNode }) {
         subtitle: `This site will see your ${cfg.networkId} address and balances, and ask you to approve each transaction.`,
         rows: [],
         approveLabel: "Connect",
+        // Only a FRESH user (no wallet stored for this network) is offered "import a recovery phrase"
+        // here — a returning user's connect just reuses their existing wallet. onImport connects the
+        // imported wallet (sets the store's `connected`); the popup then resolves approved=true and the
+        // getWallet() below returns that same connected wallet.
+        allowImport: !hasStoredWallet(cfg.networkId),
+        onImport: (phrase: string) => importMnemonic(cfg, phrase).then(() => {}),
       });
       if (!approved) {
         setStatus(isConnected() ? "connected" : "idle");

@@ -11,8 +11,10 @@
     "dev": "bun run server.ts"
   },
   "dependencies": {
+    "@effectstream/db": "0.100.17",
     "@effectstream/midnight-contracts": "0.100.17",
     "@effectstream/utils": "0.100.17",
+    "@midnight-preorder/database": "workspace:*",
     "@midnight-preorder/contract-preorder": "workspace:*",
     "@midnight-preorder/contract-tokenswap": "workspace:*",
     "@midnight-preorder/engine": "workspace:*",

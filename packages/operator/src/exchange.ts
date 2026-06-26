@@ -43,6 +43,27 @@ import {
   type UnprovenOffer,
 } from "./midnight.ts";
 import { getMaster, getMasterProviders } from "./wallet-manager.ts";
+import { getDb } from "./db.ts";
+import { getPendingOffers, deleteOffer, markBatchStarted, deleteBatchState } from "@midnight-preorder/database";
+
+/** The durable POSTed exchange offers for `contractAddress`, mapped to the in-memory batch shape
+    (proven_tx hex → bytes). SIM offers stay in store.offers; these come from the node's DB and survive
+    an operator restart. `dbId` tags them so the settled rows get DELETEd after a batch lands. */
+async function fetchDbPending(contractAddress: string): Promise<any[]> {
+  const rows: any[] = await getPendingOffers.run({ contract_address: contractAddress }, getDb());
+  return rows
+    .filter((r) => (r.kind ?? "exchange") === "exchange")
+    .map((r) => ({
+      walletId: `posted-${r.id}`,
+      tokens: BigInt(r.tokens),
+      night: BigInt(r.night),
+      provenTx: new Uint8Array(Buffer.from(String(r.proven_tx), "hex")),
+      buyerAddress: r.buyer_address ?? undefined,
+      kind: "exchange" as const,
+      status: "pending" as const,
+      dbId: String(r.id),
+    }));
+}
 
 const VERIFY_TIMEOUT_MS = 180_000;
 
@@ -76,8 +97,10 @@ export async function exchangeAll(
   const contractAddress = store.contractAddress;
   const TOKENX_COLOR: RawTokenType = tokenXColor(contractAddress);
 
-  // Select pending exchange-offers.
-  let pending = store.pendingOffers("exchange");
+  // Pending exchange-offers = in-memory (SIM legs, plus any POSTed offer carrying provenTx) + durable
+  // POSTed offers from the node DB. exchangeOneBatch routes each: provenTx → merged as a proven offer;
+  // no provenTx → its SIM legs are built. A walletIds filter narrows to specific wallets (applies to both).
+  let pending: any[] = [...store.pendingOffers("exchange"), ...(await fetchDbPending(contractAddress))];
   if (walletIds && walletIds.length) {
     const set = new Set(walletIds);
     pending = pending.filter((o) => set.has(o.walletId));
@@ -113,8 +136,11 @@ export async function exchangeAll(
       blockHash,
     });
 
-    // Mark offers exchanged, record the exchange.
-    for (const o of batch) o.status = "exchanged";
+    // Settle: delete durable DB offers (CASCADE clears their nullifiers); mark in-memory SIM exchanged.
+    for (const o of batch) {
+      if ((o as any).dbId) await deleteOffer.run({ id: (o as any).dbId }, getDb()).catch(() => {});
+      else o.status = "exchanged";
+    }
     const rec: ExchangeRecord = {
       id: store.nextExchangeId(),
       buyers: batch.map((o) => o.walletId),
@@ -288,26 +314,33 @@ export function deserializeProvenBuyerOffer(raw: Uint8Array): any {
  * read; that DA layer is out of scope.) The manual /api/exchange stays as an override.
  */
 export async function autoBatchIfReady(): Promise<BatchResult[] | null> {
-  if (store.autoBatchFired) return null;
   const providers = await getMasterProviders();
   const campaign = await readOnChainCampaign(providers, store.contractAddress);
   if (!campaign || campaign.status !== 0) return null; // contract gone / not open
   if (campaign.threshold90 <= 0n) return null; // gate-free sale — buyers self-serve from block one
   if (campaign.tokensSold >= campaign.threshold90) return null; // already past 90% (self-serve phase)
 
-  const pending = store.pendingOffers("exchange");
-  const pendingTokens = pending.reduce((a, o) => a + o.tokens, 0n);
+  // Sum in-memory (SIM + any provenTx) + durable POSTed (node DB) pending toward the 90% band.
+  const pendingList = [...store.pendingOffers("exchange"), ...(await fetchDbPending(store.contractAddress))];
+  const accumulated = pendingList.length;
+  const pendingTokens = pendingList.reduce((a, o) => a + o.tokens, 0n);
   if (campaign.tokensSold + pendingTokens < campaign.threshold90) return null; // < 90% accumulated yet
 
-  store.autoBatchFired = true;
+  // Durable fire-once guard: atomic INSERT into batch_state. An empty result means another trigger
+  // already started it — survives an operator restart (replaces the in-memory store.autoBatchFired).
+  const marked = await markBatchStarted.run({ contract_address: store.contractAddress }, getDb());
+  if (!marked.length) return null;
+  store.autoBatchFired = true; // keep the in-memory flag for /api/status display
+
   emit(
     "exchange",
-    `auto-batch (90%): ${pending.length} accumulated offer(s) = ${pendingTokens} TOKENX + ${campaign.tokensSold} sold ` +
+    `auto-batch (90%): ${accumulated} accumulated offer(s) = ${pendingTokens} TOKENX + ${campaign.tokensSold} sold ` +
       `>= threshold90 ${campaign.threshold90} — executing the batch series (no manual button)`,
   );
   try {
     return await exchangeAll();
   } catch (e) {
+    await deleteBatchState.run({ contract_address: store.contractAddress }, getDb()).catch(() => {}); // allow retry
     store.autoBatchFired = false; // failed — let the next accumulation retry
     throw e;
   }

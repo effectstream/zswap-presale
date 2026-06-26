@@ -12,15 +12,28 @@ owner (presale) — fixed at deploy.
 > The package/dir is still named `midnight-preorder` / `@midnight-preorder/*` (this is the
 > presale branch of that template; names kept to limit churn).
 
+## Payment token — USDMx (demo) → Cardano-bridged USDM
+
+Buyers pay in **USDMx**, a shielded Midnight stablecoin. **For this demonstration** USDMx is minted
+on demand by a built-in faucet (the `tokenswap` contract) so anyone can try the flow without sourcing
+real funds. The presale doesn't hard-code the currency: it seals a `tokenswapAddress` at deploy
+(`TOKENSWAP_CONTRACT_ADDRESS`) and reconstructs the payment-token color from it
+(`tokenType(TOKEN_DOMAIN, tokenswapAddr)`).
+
+Because the payment token is just that configured address, **pointing it at a different token
+contract switches the currency — no contract changes.** To run the sale against **real
+Cardano-bridged USDM**, set `TOKENSWAP_CONTRACT_ADDRESS` to the bridged-USDM token contract and
+deploy. Bridge USDM from Cardano to Midnight at **<https://midnight.anytoany.xyz/>**.
+
 ## Lifecycle
 
 ```
- buyer (NIGHT)        intermediary BATCHER (harness)         balancing BATCHER          contract
- ┌────────────┐  offer ┌───────────────────────────┐  unbal. ┌──────────────────┐  one  ┌─────────────┐
- │ +M·P NIGHT │ ──────▶│ exchange(totalToken,       │  proven │ + DUST fees       │  tx   │ mint TOKENX │
- │ −M TOKENX  │        │   totalNight) + merge legs │  tx     │ (own wallet)      │ ─────▶│ recv NIGHT  │
- │ (self-addr)│        │ prove (intermediary secret)│ ───────▶│ submit            │       │ vault += V  │
- └────────────┘        └───────────────────────────┘         └──────────────────┘       └─────────────┘
+ buyer (NIGHT)          intermediary BATCHER (harness)          balancing BATCHER      contract
+ ┌─────────────┐ offer  ┌─────────────────────────────┐ unbal.  ┌──────────────┐ one   ┌─────────────┐
+ │ +M·P NIGHT  │ ──────▶│ exchange(totalToken,        │ proven  │ + DUST fees  │ tx    │ mint TOKENX │
+ │ −M TOKENX   │        │   totalNight) + merge legs  │ tx      │ (own wallet) │ ─────▶│ recv NIGHT  │
+ │ (self-addr) │        │ prove (intermediary secret) │ ───────▶│ submit       │       │ vault += V  │
+ └─────────────┘        └─────────────────────────────┘         └──────────────┘       └─────────────┘
      cancel: −TOKENX / +NIGHT  (contract sendShielded refunds from the vault, before lock)
      withdraw: owner drains the vault  (released mode, after lock)
 ```

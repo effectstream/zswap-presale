@@ -5,6 +5,8 @@ import livenessSetsSql from "./migrations/002-liveness-sets.sql" with { type: "t
 import decimalsSql from "./migrations/003-decimals.sql" with { type: "text" };
 import tokenSymbolSql from "./migrations/004-token-symbol.sql" with { type: "text" };
 import deployerSql from "./migrations/005-deployer.sql" with { type: "text" };
+import offersSql from "./migrations/006-offers.sql" with { type: "text" };
+import batchStateSql from "./migrations/007-batch-state.sql" with { type: "text" };
 
 export const migrationTable: DBMigrations[] = [
   {
@@ -30,5 +32,13 @@ export const migrationTable: DBMigrations[] = [
   {
     name: "005-deployer.sql",
     sql: deployerSql,
+  },
+  {
+    name: "006-offers.sql",
+    sql: offersSql,
+  },
+  {
+    name: "007-batch-state.sql",
+    sql: batchStateSql,
   },
 ];

@@ -20,8 +20,12 @@ process.on("unhandledRejection", (reason: unknown) => {
 });
 
 import Fastify from "fastify";
+import { randomUUID } from "node:crypto";
+
+import { insertOffer, insertOfferNullifier, deleteOffer, getPendingOffers, getBatchState } from "@midnight-preorder/database";
 
 import { store } from "./store.ts";
+import { getDb } from "./db.ts";
 import { bus, emit } from "./events.ts";
 import {
   readContractAddress,
@@ -47,7 +51,7 @@ import {
 } from "./wallet-manager.ts";
 import { buildOffers } from "./offer-builder.ts";
 import { exchangeAll, autoBatchIfReady } from "./exchange.ts";
-import { validatePostedOffer, registerOfferNullifiers, checkOfferLiveness } from "./real-buyer.ts";
+import { validatePostedOffer, checkOfferLiveness } from "./real-buyer.ts";
 import { cancelAll } from "./cancel.ts";
 import { withdraw } from "./withdraw.ts";
 import { redeploy } from "./deploy.ts";
@@ -112,8 +116,23 @@ app.get("/api/status", async (_req, reply) => {
   const contractAddress = store.contractAddress || null;
   const secretsPresent = !!store.secrets;
   const masterBuilt = !!store.master;
-  const pendingOffers = [...store.offers.values()].filter((o) => o.status === "pending");
-  const pendingTokens = pendingOffers.reduce((a, o) => a + (o.tokens ?? 0n), 0n);
+  // Pending = in-memory SIM offers + durable POSTed offers (node DB) — count both so /status reflects
+  // offers that survive an operator restart, and read the durable batch_state guard.
+  const simPending = [...store.offers.values()].filter((o) => o.status === "pending" && !o.provenTx);
+  let dbPendingRows: any[] = [];
+  let batchStarted = store.autoBatchFired;
+  try {
+    const db = getDb();
+    if (contractAddress) {
+      dbPendingRows = await getPendingOffers.run({ contract_address: contractAddress }, db);
+      batchStarted = batchStarted || (await getBatchState.run({ contract_address: contractAddress }, db)).length > 0;
+    }
+  } catch {
+    /* DB unreachable → report SIM-only counts */
+  }
+  const pendingCount = simPending.length + dbPendingRows.length;
+  const pendingTokens =
+    simPending.reduce((a, o) => a + (o.tokens ?? 0n), 0n) + dbPendingRows.reduce((a, r) => a + BigInt(r.tokens), 0n);
 
   // Master wallet sync snapshot — only if already built (do NOT trigger a build from /status).
   let wallet: Record<string, unknown> = { built: masterBuilt };
@@ -153,9 +172,9 @@ app.get("/api/status", async (_req, reply) => {
     secretsPresent,
     tokenswapAddress: store.tokenswapAddress || null,
     funderPoolReady: store.funderPoolReady,
-    pendingOffers: pendingOffers.length,
+    pendingOffers: pendingCount,
     pendingTokens: pendingTokens.toString(),
-    autoBatchFired: store.autoBatchFired,
+    autoBatchFired: batchStarted,
     wallet,
   });
 });
@@ -441,12 +460,26 @@ app.post("/api/offers", async (req, reply) => {
     // unspent on chain + its merkle root is a known recent chain root). Together: an
     // accumulated offer is provably settle-able, so the 90% trigger is trustworthy.
     const { nullifiers, inputRoots } = validatePostedOffer(provenTx, tokens, night, store.contractAddress);
-    registerOfferNullifiers(nullifiers);
     await checkOfferLiveness(nullifiers, inputRoots);
 
-    const id = store.nextOfferId();
-    store.offers.set(id, { id, walletId: `posted-${id}`, tokens, night, kind: "exchange", status: "pending", provenTx, buyerAddress });
-    emit("offer", `accepted POSTed buyer offer ${id} (${tokens} TOKENX, ${night} NIGHT)${buyerAddress ? ` from ${buyerAddress.slice(0, 16)}…` : ""}`, { offerId: id });
+    // Durable store: insert the offer + its nullifiers into the node's Postgres (survives an operator
+    // restart; the node reaps it if a coin is spent). The offer_nullifiers PRIMARY KEY is the chain-wide
+    // double-spend dedup — a conflicting nullifier means the same coin already backs a pending offer.
+    const db = getDb();
+    const id = `off_${randomUUID()}`;
+    await insertOffer.run(
+      { id, contract_address: store.contractAddress, tokens: tokens.toString(), night: night.toString(),
+        proven_tx: provenHex, buyer_address: buyerAddress ?? null, kind: "exchange" },
+      db,
+    );
+    for (const n of nullifiers) {
+      const ins = await insertOfferNullifier.run({ nullifier: n, offer_id: id }, db);
+      if (!ins.length) {
+        await deleteOffer.run({ id }, db).catch(() => {});
+        return send(reply, 409, { error: `duplicate offer — nullifier already accumulated: ${n.slice(0, 16)}…` });
+      }
+    }
+    emit("offer", `accepted POSTed buyer offer ${id} (${tokens} TOKENX, ${night} USDMx)${buyerAddress ? ` from ${buyerAddress.slice(0, 16)}…` : ""}`, { offerId: id });
     send(reply, 200, { offerId: id, tokens, night });
 
     // Auto-batch (lifecycle D): the accumulation may now cross 90% → run the batch series.
