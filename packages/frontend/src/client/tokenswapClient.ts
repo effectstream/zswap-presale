@@ -16,20 +16,20 @@ interface SwapConfigResponse {
 
 let cachedCfg: MidnightConfig | null = null;
 
-/** Fetch (and cache) the tokenswap contract config — deploys the singleton on first hit. */
+/** Fetch (and cache) the tokenswap contract config — deploys the singleton on first hit.
+    Only the contract ADDRESS comes from /api/tokenswap/config (the operator); the network
+    endpoints (indexer + nodeUri + the same-origin /proof-proxied proof server) come from
+    fetchMidnightConfig, so the built-in wallet proves/syncs against browser-reachable URLs
+    (the operator's config carries its own internal proof-server:6300, unreachable here). */
 export async function tokenswapConfig(): Promise<MidnightConfig> {
   if (cachedCfg) return cachedCfg;
+  const { fetchMidnightConfig } = await import("@midnight-preorder/engine/browser");
   const res = await fetch("/api/tokenswap/config", { headers: { Accept: "application/json" } });
   const text = await res.text();
   if (!res.ok) throw new Error(`tokenswap config ${res.status}: ${text.slice(0, 200)}`);
   const c = JSON.parse(text) as SwapConfigResponse;
-  cachedCfg = {
-    contractAddress: c.contractAddress,
-    indexer: c.indexerUri,
-    indexerWS: c.indexerWsUri,
-    proofServer: c.proofServerUri,
-    networkId: c.networkId,
-  };
+  const base = await fetchMidnightConfig();
+  cachedCfg = { ...base, contractAddress: c.contractAddress };
   return cachedCfg;
 }
 

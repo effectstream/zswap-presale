@@ -13,6 +13,7 @@ import {
   ShieldedAddress,
   ShieldedCoinPublicKey,
   ShieldedEncryptionPublicKey,
+  MidnightBech32m,
 } from "@midnight-ntwrk/wallet-sdk-address-format";
 
 export interface NetworkUrls {
@@ -28,10 +29,14 @@ export interface MidnightConfig {
   indexer: string;
   indexerWS: string;
   proofServer: string;
+  /** Substrate node RPC — the built-in browser wallet's facade syncs/operates against it. */
+  nodeUri?: string;
   networkId: string;
 }
 
 export interface ConnectedWallet {
+  /** "local" = seed-based facade (undeployed dev); "extension" = browser DApp connector (preview+). */
+  kind: "local" | "extension";
   seed: string;
   networkId: string;
   unshieldedAddress: string;
@@ -40,10 +45,87 @@ export interface ConnectedWallet {
   /** Human-readable Midnight shielded address (Bech32m, "mn_shield-addr_…"). */
   shieldedAddressBech32?: string;
   dustAddress?: string;
-  /** @midnight-ntwrk/wallet-sdk-facade WalletFacade (submit/balance/prove/state). */
-  walletFacade: unknown;
-  /** Raw WalletResult from @effectstream/midnight-contracts (secret keys, etc.). */
-  walletResult: unknown;
+  /** @midnight-ntwrk/wallet-sdk-facade WalletFacade (submit/balance/prove/state). LOCAL only. */
+  walletFacade?: unknown;
+  /** Raw WalletResult from @effectstream/midnight-contracts (secret keys, etc.). LOCAL only. */
+  walletResult?: unknown;
+  /** The extension's ConnectedAPI (@midnight-ntwrk/dapp-connector-api). EXTENSION only. */
+  connectorApi?: unknown;
+  /** Human label of the connected extension wallet (e.g. "Lace"). EXTENSION only. */
+  walletLabel?: string;
+  /** Shielded coin/encryption public keys (hex) from the connector. EXTENSION only — used to
+      build the wallet-provider adapter (no secret keys are ever exposed). */
+  coinPublicKey?: string;
+  encryptionPublicKey?: string;
+}
+
+/** A browser-extension wallet the user can connect to (discovered from window.midnight). */
+export interface ExtensionWalletOption {
+  name: string;
+  icon: string;
+}
+
+/**
+ * Browser-extension Midnight wallets currently injected (window.midnight), via
+ * @effectstream/wallets MidnightConnector discovery. Empty when none are installed.
+ */
+export async function listExtensionWallets(): Promise<ExtensionWalletOption[]> {
+  try {
+    const { allInjectedWallets, WalletMode } = await import("@effectstream/wallets");
+    const all = await allInjectedWallets({ signatureSupport: true, transactionSupport: true });
+    const opts = (all as any)[WalletMode.Midnight] ?? [];
+    return opts.map((o: any) => ({ name: String(o?.metadata?.name ?? ""), icon: String(o?.metadata?.icon ?? "") }))
+      .filter((o: ExtensionWalletOption) => o.name);
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Connect a browser-extension (DApp connector) wallet via @effectstream/wallets. The connector
+ * exposes a ConnectedAPI (getShieldedAddresses / balances / makeIntent / getProvingProvider /
+ * submitTransaction) — NOT the local facade's secret keys. Identity + balances work here; the
+ * buy/faucet write flows are adapted onto the connector separately (Phase 2).
+ */
+export async function connectExtensionWallet(networkId: string, walletName?: string): Promise<ConnectedWallet> {
+  const { walletLogin, WalletMode } = await import("@effectstream/wallets");
+  const res = await walletLogin({
+    mode: WalletMode.Midnight,
+    networkId,
+    ...(walletName ? { preference: { name: walletName } } : {}),
+  } as any);
+  if (!(res as any)?.success) {
+    throw new Error((res as any)?.errorMessage ?? "extension wallet connect failed");
+  }
+  const provider = (res as any).result.provider;
+  const api = provider.getConnection().api; // ConnectedAPI
+  const label = provider.getConnection().metadata?.name ?? walletName ?? "wallet";
+  const shielded = await api.getShieldedAddresses();
+  // The connector's shieldedCoinPublicKey/shieldedEncryptionPublicKey aren't necessarily the raw
+  // 32-byte hex the prover's encryptionPublicKeyResolver compares against (often bech32). The
+  // RELIABLE source is the bech32 shieldedAddress, which encodes BOTH keys — decode it to the
+  // canonical hex coin/encryption keys so self-mints resolve (recipient == wallet coin pk).
+  let coinPkHex = String(shielded?.shieldedCoinPublicKey ?? "");
+  let encPkHex = String(shielded?.shieldedEncryptionPublicKey ?? "");
+  try {
+    const decoded = ShieldedAddress.codec.decode(networkId as never, MidnightBech32m.parse(shielded.shieldedAddress));
+    coinPkHex = decoded.coinPublicKeyString();
+    encPkHex = decoded.encryptionPublicKeyString();
+  } catch (e) {
+    console.warn("[wallet] could not decode shielded address bech32; using connector keys as-is:", e);
+  }
+  return {
+    kind: "extension",
+    seed: "",
+    networkId,
+    unshieldedAddress: (res as any).result.walletAddress ?? "",
+    shieldedAddress: coinPkHex,
+    shieldedAddressBech32: shielded?.shieldedAddress,
+    connectorApi: api,
+    walletLabel: label,
+    coinPublicKey: coinPkHex,
+    encryptionPublicKey: encPkHex,
+  };
 }
 
 /** Derive the human-readable Bech32m shielded address ("mn_shield-addr_…") from the
@@ -72,11 +154,18 @@ export async function fetchMidnightConfig(contractAddress?: string): Promise<Mid
   const res = await fetch(`/sync/api/midnight/config${q}`, { headers: { Accept: "application/json" } });
   if (!res.ok) throw new Error(`midnight config: ${res.status} ${res.statusText}`);
   const c = (await res.json()) as Record<string, string>;
+  // Proving runs against our proof server. When VITE_PROOF_PROXY is set (docker/preview), the
+  // served proofServerUri isn't browser-reachable (and a direct call would hit CORS), so route
+  // proving through the same-origin /proof proxy. On undeployed dev the served URL is reachable.
+  const proofProxy = (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_PROOF_PROXY;
+  const proofServer =
+    proofProxy && typeof window !== "undefined" ? `${window.location.origin}${proofProxy}` : c.proofServerUri;
   return {
     contractAddress: c.contractAddress,
     indexer: c.indexerUri,
     indexerWS: c.indexerWsUri,
-    proofServer: c.proofServerUri,
+    proofServer,
+    nodeUri: c.nodeUri,
     networkId: c.networkId,
   };
 }
@@ -94,7 +183,7 @@ export async function connectLocalWallet(
   const urls: NetworkUrls = {
     indexer: cfg.indexer,
     indexerWS: cfg.indexerWS,
-    node: opts.nodeUrl ?? "http://127.0.0.1:9944",
+    node: opts.nodeUrl ?? cfg.nodeUri ?? "http://127.0.0.1:9944",
     proofServer: cfg.proofServer,
     id: cfg.networkId,
   };
@@ -106,6 +195,7 @@ export async function connectLocalWallet(
   });
   const api = provider.getConnection().api as unknown as MidnightLocalApi;
   return {
+    kind: "local",
     seed: api.seed,
     networkId: cfg.networkId,
     unshieldedAddress: api.unshieldedAddress,

@@ -5,8 +5,11 @@
 export {
   fetchMidnightConfig,
   connectLocalWallet,
+  listExtensionWallets,
+  connectExtensionWallet,
   type MidnightConfig,
   type ConnectedWallet,
+  type ExtensionWalletOption,
   type NetworkUrls,
 } from "./wallet.ts";
 export {

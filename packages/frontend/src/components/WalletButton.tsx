@@ -63,15 +63,28 @@ function WalletBalances() {
 }
 
 /**
- * Header wallet-connect control. Disconnected → a "Connect wallet" menu (a local
- * seed wallet, prominent on undeployed; real networks note extension support is
- * coming). Connected → the address + a copy/disconnect menu. The connection is the
- * persistent browser wallet the buy flow + holdings use.
+ * Header wallet-connect control. Disconnected → a "Connect wallet" button that brings up the
+ * built-in ZSwap Wallet's connect popup. Connected → the address + a copy/disconnect menu. The
+ * connection is the persistent, per-network seed wallet the buy/faucet flows + holdings use.
+ *
+ * `connectPromptOpen` (shared via the wallet context) is the connect trigger: the header button
+ * and other CTAs (Commit / Faucet / Deploy) flip it true, and the effect below fires connect()
+ * (which shows the wallet approval popup). One wallet, one flow, on every network.
  */
 export function WalletButton() {
   const w = useWallet();
   const [open, setOpen] = useState(false);
-  const undeployed = w.networkId === "undeployed";
+
+  // Any CTA that flips connectPromptOpen → fire the wallet connect (shows the approval popup).
+  useEffect(() => {
+    if (!w.connectPromptOpen) return;
+    if (w.status === "connecting" || w.status === "connected") {
+      w.setConnectPromptOpen(false);
+      return;
+    }
+    w.setConnectPromptOpen(false);
+    void w.connect();
+  }, [w.connectPromptOpen, w.status]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (w.status === "connecting") {
     return (
@@ -89,7 +102,7 @@ export function WalletButton() {
         </button>
         {open ? (
           <div className="wallet__menu" onMouseLeave={() => setOpen(false)}>
-            <div className="wallet__head">Local wallet{w.networkId ? ` · ${w.networkId}` : ""}</div>
+            <div className="wallet__head">ZSwap Wallet{w.networkId ? ` · ${w.networkId}` : ""}</div>
             <WalletBalances />
             <button
               type="button"
@@ -113,26 +126,15 @@ export function WalletButton() {
     );
   }
 
-  // idle / error — the connect menu's open state is shared (via the wallet context) so
-  // other CTAs like the Commit button can open it.
+  // idle / error — a single connect affordance. Clicking flips connectPromptOpen, which the
+  // effect above turns into a connect() (and the wallet approval popup). The built-in wallet
+  // works on every network, so there's no extension discovery / install hints anymore.
   return (
     <div className="wallet">
-      <button type="button" className="zs-btn zs-btn--ghost" onClick={() => w.setConnectPromptOpen(!w.connectPromptOpen)}>
+      <button type="button" className="zs-btn zs-btn--ghost" onClick={() => w.setConnectPromptOpen(true)}>
         <Icon.shield /> Connect wallet
       </button>
-      {w.connectPromptOpen ? (
-        <div className="wallet__menu" onMouseLeave={() => w.setConnectPromptOpen(false)}>
-          <button type="button" className="wallet__item" onClick={() => { void w.connect(); w.setConnectPromptOpen(false); }}>
-            {undeployed ? "Local dev wallet" : "Local wallet (seed)"}
-          </button>
-          {undeployed ? (
-            <div className="wallet__note">Generates a seed wallet, auto-funded by the operator faucet on buy.</div>
-          ) : (
-            <div className="wallet__note">Fund it from the Faucet tab. Browser-extension wallets coming soon.</div>
-          )}
-          {w.error ? <div className="wallet__err">{w.error}</div> : null}
-        </div>
-      ) : null}
+      {w.error ? <div className="wallet__err" style={{ position: "absolute", right: 0, marginTop: 6 }}>{w.error}</div> : null}
     </div>
   );
 }

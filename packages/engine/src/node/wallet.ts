@@ -22,7 +22,7 @@ export interface ManagedWallet {
 }
 
 export async function buildWallet(seed: string): Promise<ManagedWallet> {
-  const result = await buildWalletFacade(networkUrls, seed, "undeployed" as NetworkId);
+  const result = await buildWalletFacade(networkUrls, seed, networkUrls.id as NetworkId);
   const shielded = await getInitialShieldedState(result.wallet.shielded);
   return {
     result,

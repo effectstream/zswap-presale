@@ -8,25 +8,35 @@
 
 import type { ConnectedWallet, MidnightConfig } from "@midnight-preorder/engine/browser";
 
-const SEED_KEY = "zswap_presale_seed";
+// The built-in wallet's secret seed is stored per-network under `midnight-js-<network>`, so
+// each network gets its own persistent shielded identity (and the key never leaks off-device).
+const seedKey = (network: string) => `midnight-js-${network}`;
 
 let connected: ConnectedWallet | null = null;
 let connecting: Promise<ConnectedWallet> | null = null;
+// The network of the active/last connection — so getSeed() (used by the dev faucet) and
+// disconnect({forget}) target the right per-network key without threading cfg through.
+let activeNetwork: string | null = null;
 
-export function getSeed(): string | null {
+function getSeedFor(network: string): string | null {
   try {
-    return localStorage.getItem(SEED_KEY);
+    return localStorage.getItem(seedKey(network));
   } catch {
     return null;
   }
 }
 
-function saveSeed(seed: string): void {
+function saveSeedFor(network: string, seed: string): void {
   try {
-    localStorage.setItem(SEED_KEY, seed);
+    localStorage.setItem(seedKey(network), seed);
   } catch {
     /* storage disabled — wallet still works for the session, just not persisted */
   }
+}
+
+/** The active network's stored seed (or null). Used by the dev faucet. */
+export function getSeed(): string | null {
+  return activeNetwork ? getSeedFor(activeNetwork) : null;
 }
 
 /** The connected wallet's human-readable Midnight address (mn_…), or null. */
@@ -51,9 +61,9 @@ export function disconnect(opts: { forget?: boolean } = {}): void {
   }
   connected = null;
   connecting = null;
-  if (opts.forget) {
+  if (opts.forget && activeNetwork) {
     try {
-      localStorage.removeItem(SEED_KEY);
+      localStorage.removeItem(seedKey(activeNetwork));
     } catch {
       /* ignore */
     }
@@ -67,12 +77,17 @@ export function disconnect(opts: { forget?: boolean } = {}): void {
 export async function getWallet(cfg: MidnightConfig): Promise<ConnectedWallet> {
   if (connected) return connected;
   if (connecting) return connecting;
+  activeNetwork = cfg.networkId;
   const { connectLocalWallet } = await import("@midnight-preorder/engine/browser");
-  const seed = getSeed() ?? undefined;
+  // The app's built-in wallet on EVERY network: a seed-based Midnight wallet (the seed is
+  // generated once and persisted per-network). It holds its own keys, so it can build + prove
+  // the buyer's offer client-side — the one capability browser-extension wallets don't expose.
+  // (cfg.proofServer is already routed through the same-origin /proof proxy by fetchMidnightConfig.)
+  const seed = getSeedFor(cfg.networkId) ?? undefined;
   connecting = connectLocalWallet(cfg, { seed })
     .then((w) => {
       connected = w;
-      saveSeed(w.seed);
+      saveSeedFor(cfg.networkId, w.seed);
       connecting = null;
       return w;
     })
@@ -81,6 +96,23 @@ export async function getWallet(cfg: MidnightConfig): Promise<ConnectedWallet> {
       throw e;
     });
   return connecting;
+}
+
+/** Browser-extension Midnight wallets currently injected (for the connect menu). */
+export async function extensionWalletOptions(): Promise<{ name: string; icon: string }[]> {
+  const { listExtensionWallets } = await import("@midnight-preorder/engine/browser");
+  return listExtensionWallets();
+}
+
+/**
+ * Connect a browser-extension (DApp connector) wallet on non-undeployed networks, and cache it
+ * as the active wallet (same `connected` slot the local wallet uses, so holdings/buy reuse it).
+ */
+export async function connectExtension(networkId: string, walletName?: string): Promise<ConnectedWallet> {
+  if (connected && connected.kind === "extension") return connected;
+  const { connectExtensionWallet } = await import("@midnight-preorder/engine/browser");
+  connected = await connectExtensionWallet(networkId, walletName);
+  return connected;
 }
 
 /** Read the persistent wallet's NIGHT + TOKENX(contract) holdings (connects if needed). */

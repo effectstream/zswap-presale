@@ -5,13 +5,16 @@
 
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import { getWallet, walletAddress, isConnected, disconnect as storeDisconnect } from "./walletStore";
+import { requestApproval } from "./walletPrompt";
 
 export interface WalletState {
   status: "idle" | "connecting" | "connected" | "error";
   address: string | null;
   networkId: string | null;
   error: string | null;
-  connect: () => Promise<void>;
+  /** Connect the built-in ZSwap Wallet (a seed-based Midnight wallet with a per-network key in
+      localStorage). Works on every network; shows a wallet-style approval popup. */
+  connect: (walletName?: string) => Promise<void>;
   disconnect: (forget?: boolean) => void;
   /** Whether the header's "Connect wallet" menu is open. Shared so other CTAs (e.g. the
       Commit button) can prompt the user to connect by opening it. */
@@ -28,8 +31,7 @@ export function WalletProvider({ children }: { children: ReactNode }) {
   const [error, setError] = useState<string | null>(null);
   const [connectPromptOpen, setConnectPromptOpen] = useState(false);
 
-  // Learn the network up front so the connect menu can offer the right option
-  // (a local dev wallet on undeployed; a public faucet flow on real networks).
+  // Learn the network up front (shown in the wallet UI + the connect approval popup).
   useEffect(() => {
     let cancelled = false;
     fetch("/sync/api/midnight/config", { headers: { Accept: "application/json" } })
@@ -43,13 +45,27 @@ export function WalletProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  const connect = useCallback(async () => {
-    setStatus("connecting");
+  const connect = useCallback(async (_walletName?: string) => {
     setError(null);
     try {
       const { fetchMidnightConfig } = await import("@midnight-preorder/engine/browser");
       const cfg = await fetchMidnightConfig();
       setNetworkId(cfg.networkId);
+      // Wallet-style connect approval first (this app's built-in wallet has no native popup).
+      const approved = await requestApproval({
+        kind: "connect",
+        title: "Connect to ZSwap Wallet",
+        subtitle: `This site will see your ${cfg.networkId} address and balances, and ask you to approve each transaction.`,
+        rows: [],
+        approveLabel: "Connect",
+      });
+      if (!approved) {
+        setStatus(isConnected() ? "connected" : "idle");
+        return;
+      }
+      setStatus("connecting");
+      // The built-in seed wallet on EVERY network — it holds its keys, so it can build + prove
+      // the buyer's offer client-side (what extension wallets can't do).
       const w = await getWallet(cfg);
       // Prefer the human-readable Midnight address (mn_shield-addr_…); fall back to hex.
       setAddress(w.shieldedAddressBech32 ?? w.shieldedAddress ?? null);

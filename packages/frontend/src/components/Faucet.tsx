@@ -1,6 +1,7 @@
 import { useState, type CSSProperties } from "react";
 import { useWallet } from "../client/WalletContext";
 import * as swap from "../client/tokenswapClient";
+import { approveOrThrow } from "../client/walletPrompt";
 import { Icon } from "./icons";
 import { Mono, shortHash } from "./primitives";
 
@@ -75,6 +76,17 @@ function TokenSwapFaucet({ connected }: { connected: boolean }) {
     setErr(null);
     setMsg(null);
     try {
+      // Wallet-style approval before the faucet op signs/submits.
+      await approveOrThrow(
+        {
+          kind: "sign",
+          title: ACTIONS[op].label,
+          subtitle: "USDMx faucet",
+          rows: [{ label: "Amount", value: `${SWAP_AMOUNT.toLocaleString()} USDMx` }],
+          approveLabel: "Approve",
+        },
+        ACTIONS[op].label,
+      );
       if (op === "claim") {
         if (!secret) throw new Error("deposit first — no escrow secret to claim");
         setMsg("claim: building + proving, submitting via balancer…");

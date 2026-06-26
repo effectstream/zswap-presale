@@ -8,7 +8,7 @@ import { Icon } from "./icons";
 import { ChainDetails, WithdrawControl } from "./PresaleCard";
 import { Coin, fmt, Modal, Mono, Progress, shortHash, StatusBadge, Tip, tokenMeta } from "./primitives";
 
-const POLL_MS = 5000;
+const POLL_MS = 60_000; // refetch campaigns once a minute (light on the node/indexer)
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /**

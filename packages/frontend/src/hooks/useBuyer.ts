@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { usePresaleClient } from "../client/context";
+import { approveOrThrow } from "../client/walletPrompt";
 import type { HarnessState, Offer, Wallet } from "../types";
 
 // ── "You", the buyer ─────────────────────────────────────────────────────────
@@ -110,6 +111,21 @@ export function useBuyer(state: HarnessState | null, refresh: () => void, target
       setDone(null);
       try {
         const buyable = campaign.threshold90 === 0 || campaign.tokensSold >= campaign.threshold90;
+        // Wallet-style approval before signing (shows what the buyer is committing to).
+        const cost = (campaign.price ?? 0) * qty;
+        await approveOrThrow(
+          {
+            kind: "sign",
+            title: buyable ? "Approve purchase" : "Approve commitment",
+            subtitle: `${campaign.tokenName?.trim() || ticker} presale`,
+            rows: [
+              { label: buyable ? "Buy" : "Commit", value: `${qty.toLocaleString()} ${ticker}` },
+              { label: "Pay", value: `${cost.toLocaleString()} USDMx` },
+            ],
+            approveLabel: "Approve",
+          },
+          buyable ? "Purchase" : "Commitment",
+        );
         if (buyable) {
           // Gate-free / post-90%: the connected wallet builds + proves + submits its OWN
           // exchange directly — it executes immediately.

@@ -15,11 +15,16 @@ const SYNC = process.env.SYNC_URL ?? "http://127.0.0.1:9999";
 // Balancing batcher (operator infra): a client-side exchange ships its proven,
 // unbalanced tx here to have DUST added + submitted, so buyers need no DUST.
 const BALANCER = process.env.BALANCER_URL ?? "http://127.0.0.1:3334";
+// The built-in browser wallet proves against our proof server. It isn't host-reachable in
+// docker (and a direct cross-origin call would hit CORS), so proxy /proof → the proof server
+// (same-origin). The frontend uses ${origin}/proof when VITE_PROOF_PROXY is set (see walletStore).
+const PROOF = process.env.PROOF_URL ?? "http://127.0.0.1:6300";
 
 const proxy = {
   "/api": { target: HARNESS, changeOrigin: true, ws: false },
   "/sync": { target: SYNC, changeOrigin: true, ws: false, rewrite: (p: string) => p.replace(/^\/sync/, "") },
   "/balancer": { target: BALANCER, changeOrigin: true, ws: false, rewrite: (p: string) => p.replace(/^\/balancer/, "") },
+  "/proof": { target: PROOF, changeOrigin: true, ws: false, rewrite: (p: string) => p.replace(/^\/proof/, "") },
 };
 
 // The compiled presale contract ships its ZK prover/verifier keys + zkir under
@@ -33,6 +38,16 @@ const MANAGED = resolve(__dirname, "../contracts-midnight/contract-preorder/src/
 const MANAGED_TOKENSWAP = resolve(__dirname, "../contracts-midnight/contract-tokenswap/src/managed");
 const MANAGED_DIRS = [MANAGED, MANAGED_TOKENSWAP];
 const ZK_DIRS = ["keys", "zkir"] as const;
+
+// Base (non-contract) Midnight circuit params — `midnight/zswap/*` + `midnight/dust/*`.
+// The local proof server has these built-in, so the LOCAL flow never asks us for them. But a
+// browser-EXTENSION wallet's ProvingProvider routes EVERY key fetch through our KeyMaterialProvider
+// (FetchZkConfigProvider → this origin), including the base zswap output/spend/sign circuits — so
+// we must serve them too. They live in the Midnight zk-params cache, versioned (…/zswap/<V>/…);
+// ledger-v8 uses generation 9 (override via MIDNIGHT_ZK_PARAMS_VERSION without a rebuild).
+const ZK_PARAMS_DIR = process.env.MIDNIGHT_ZK_PARAMS_DIR; // e.g. /zk-params (bind-mounted in docker)
+const ZK_PARAMS_VERSION = process.env.MIDNIGHT_ZK_PARAMS_VERSION ?? "9";
+
 const ZK_FILES = [
   "keys/cancel.prover", "keys/cancel.verifier",
   "keys/exchange.prover", "keys/exchange.verifier",
@@ -53,9 +68,20 @@ const ZK_FILES = [
 ];
 
 function findArtifact(url: string): string | null {
+  // Contract circuits (exchange / mintShielded / …) ship in the managed dirs.
   for (const dir of MANAGED_DIRS) {
     const file = resolve(dir, `.${url}`);
     if (existsSync(file)) return file;
+  }
+  // Base Midnight circuits the extension prover requests, e.g.
+  //   /keys/midnight/zswap/output.prover → {DIR}/zswap/{V}/output.prover
+  //   /zkir/midnight/zswap/output.bzkir  → {DIR}/zswap/{V}/output.bzkir
+  if (ZK_PARAMS_DIR) {
+    const m = url.match(/^\/(?:keys|zkir)\/midnight\/(zswap|dust)\/(.+)$/);
+    if (m) {
+      const file = resolve(ZK_PARAMS_DIR, m[1], ZK_PARAMS_VERSION, m[2]);
+      if (existsSync(file)) return file;
+    }
   }
   return null;
 }

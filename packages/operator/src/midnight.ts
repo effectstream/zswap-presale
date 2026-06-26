@@ -14,10 +14,12 @@
 // MUST be the first import line (initializes the onchain runtime WASM).
 import "@midnight-ntwrk/onchain-runtime-v3";
 
-// Storage password + network id MUST be set before anything touches the SDK.
+// Storage password + network id MUST be set before anything touches the SDK. The network id
+// drives address HRP encoding, so it must match the target chain (preview/preprod/mainnet),
+// not the local default — same selection as @effectstream/midnight-contracts (MIDNIGHT_NETWORK_ID).
 process.env.MIDNIGHT_STORAGE_PASSWORD ??= "YourPasswordMy1!";
 import { setNetworkId, type NetworkId } from "@midnight-ntwrk/midnight-js-network-id";
-setNetworkId("undeployed");
+setNetworkId((process.env.MIDNIGHT_NETWORK_ID || "undeployed") as NetworkId);
 
 import { readFileSync } from "node:fs";
 import * as path from "node:path";
@@ -134,7 +136,7 @@ export const FUNDER_DUST_PREREG_WAIT_MS = Number(process.env.FUNDER_DUST_PREREG_
 export const FUNDER_DUST_TIMEOUT_MS = Number(process.env.FUNDER_DUST_TIMEOUT_MS ?? 180_000);
 
 export const networkUrls = {
-  id: "undeployed",
+  id: midnightNetworkConfig.id,
   indexer: midnightNetworkConfig.indexer,
   indexerWS: midnightNetworkConfig.indexerWS,
   node: midnightNetworkConfig.node,

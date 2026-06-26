@@ -20,7 +20,7 @@ export const MASTER_SEED = midnightNetworkConfig.walletSeed;
 export const BALANCER_URL = process.env.BALANCER_URL ?? "http://localhost:3334";
 
 export const networkUrls = {
-  id: "undeployed",
+  id: midnightNetworkConfig.id,
   indexer: midnightNetworkConfig.indexer,
   indexerWS: midnightNetworkConfig.indexerWS,
   node: midnightNetworkConfig.node,
