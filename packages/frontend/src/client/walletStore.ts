@@ -6,11 +6,15 @@
 // operator funds this wallet's seed (POST /api/fund-seed); on real networks the buyer
 // funds it themselves via the public faucet (the Faucet tab).
 
-import type { ConnectedWallet, MidnightConfig } from "@midnight-preorder/engine/browser";
+import type { ConnectedWallet, MidnightConfig, CachedWalletState } from "@midnight-preorder/engine/browser";
 
 // The built-in wallet's secret seed is stored per-network under `midnight-js-<network>`, so
 // each network gets its own persistent shielded identity (and the key never leaks off-device).
 const seedKey = (network: string) => `midnight-js-${network}`;
+// The SYNCED state (shielded chain-scan + dust) is cached per wallet+network so a refresh resumes
+// instead of re-scanning from genesis (the slow part of Midnight sync). Keyed by seed prefix so it
+// follows the specific wallet, like the batcher's dust-state file.
+const stateKey = (network: string, seed: string) => `midnight-wallet-state-${network}-${seed.slice(0, 16)}`;
 
 let connected: ConnectedWallet | null = null;
 let connecting: Promise<ConnectedWallet> | null = null;
@@ -39,6 +43,73 @@ export function getSeed(): string | null {
   return activeNetwork ? getSeedFor(activeNetwork) : null;
 }
 
+function loadCachedState(network: string, seed: string): CachedWalletState | undefined {
+  try {
+    const raw = localStorage.getItem(stateKey(network, seed));
+    return raw ? (JSON.parse(raw) as CachedWalletState) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function saveCachedState(network: string, seed: string, state: CachedWalletState): void {
+  try {
+    localStorage.setItem(stateKey(network, seed), JSON.stringify(state));
+  } catch {
+    /* quota exceeded / storage disabled — falls back to a fresh sync next load */
+  }
+}
+
+// Tears down the active state-saver subscription (set per connection).
+let stopSaver: (() => void) | null = null;
+
+/**
+ * Persist the wallet's synced state to localStorage as the shielded scan advances (throttled to
+ * once / 30s), so the next load RESTORES + resumes instead of re-scanning. Serializes shielded +
+ * dust together (~100KB) keyed by this wallet+network.
+ */
+function startStateSaver(w: ConnectedWallet): void {
+  stopSaver?.();
+  stopSaver = null;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const facade = w.walletFacade as any;
+  const shielded = facade?.shielded;
+  if (!shielded?.state?.subscribe) return;
+  let lastSavedAt = 0;
+  let lastIndex = -1n;
+  let pending: ReturnType<typeof setTimeout> | null = null;
+  const save = async () => {
+    lastSavedAt = Date.now();
+    try {
+      const { serializeWalletState } = await import("@midnight-preorder/engine/browser");
+      saveCachedState(w.networkId, w.seed, await serializeWalletState(facade));
+    } catch {
+      /* best-effort */
+    }
+  };
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const sub = shielded.state.subscribe((s: any) => {
+    let idx = 0n;
+    try {
+      idx = BigInt(s?.progress?.appliedIndex ?? 0);
+    } catch {
+      /* ignore */
+    }
+    if (idx <= lastIndex) return; // only persist as the scan moves forward
+    lastIndex = idx;
+    if (Date.now() - lastSavedAt >= 30_000) void save();
+    else if (!pending) pending = setTimeout(() => { pending = null; void save(); }, 30_000);
+  });
+  stopSaver = () => {
+    try {
+      sub?.unsubscribe?.();
+    } catch {
+      /* ignore */
+    }
+    if (pending) clearTimeout(pending);
+  };
+}
+
 /** The connected wallet's human-readable Midnight address (mn_…), or null. */
 export function walletAddress(): string | null {
   return connected?.shieldedAddressBech32 ?? connected?.shieldedAddress ?? null;
@@ -51,6 +122,10 @@ export function isConnected(): boolean {
 /** Drop the cached session connection. `forget` also clears the persisted seed (a
     fresh identity will be generated on the next connect). */
 export function disconnect(opts: { forget?: boolean } = {}): void {
+  stopSaver?.();
+  stopSaver = null;
+  // Capture the seed before clearing — the state-cache key derives from it.
+  const seed = connected?.seed ?? (activeNetwork ? getSeedFor(activeNetwork) : null);
   if (connected) {
     try {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -64,6 +139,7 @@ export function disconnect(opts: { forget?: boolean } = {}): void {
   if (opts.forget && activeNetwork) {
     try {
       localStorage.removeItem(seedKey(activeNetwork));
+      if (seed) localStorage.removeItem(stateKey(activeNetwork, seed));
     } catch {
       /* ignore */
     }
@@ -84,11 +160,14 @@ export async function getWallet(cfg: MidnightConfig): Promise<ConnectedWallet> {
   // the buyer's offer client-side — the one capability browser-extension wallets don't expose.
   // (cfg.proofServer is already routed through the same-origin /proof proxy by fetchMidnightConfig.)
   const seed = getSeedFor(cfg.networkId) ?? undefined;
-  connecting = connectLocalWallet(cfg, { seed })
+  // Restore the cached synced state (if any) so the shielded scan resumes instead of re-syncing.
+  const cachedState = seed ? loadCachedState(cfg.networkId, seed) : undefined;
+  connecting = connectLocalWallet(cfg, { seed, cachedState })
     .then((w) => {
       connected = w;
       saveSeedFor(cfg.networkId, w.seed);
       connecting = null;
+      startStateSaver(w); // keep the cache fresh as the wallet syncs
       return w;
     })
     .catch((e) => {

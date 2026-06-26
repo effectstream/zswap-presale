@@ -29,3 +29,4 @@ export {
   unshield as swapUnshield,
 } from "./tokenswap.ts";
 export { readHoldings, readHoldingsAcross } from "./holdings.ts";
+export { serializeWalletState, type CachedWalletState } from "./facade.ts";

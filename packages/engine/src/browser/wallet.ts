@@ -8,7 +8,7 @@
 // Heavy Midnight SDK (ledger-v8 / onchain-runtime WASM) — only ever loaded lazily.
 
 import { Buffer } from "buffer";
-import { MidnightLocalConnector, type MidnightLocalApi } from "@effectstream/wallets/midnight-local";
+import type { CachedWalletState } from "./facade.ts";
 import {
   ShieldedAddress,
   ShieldedCoinPublicKey,
@@ -176,33 +176,48 @@ export async function fetchMidnightConfig(contractAddress?: string): Promise<Mid
  * The node RPC isn't in /api/midnight/config, so it's supplied separately (defaults
  * to the local dev node on :9944).
  */
+/** A random 32-byte seed as hex (browser crypto). */
+function randomHexSeed(bytes = 32): string {
+  const b = new Uint8Array(bytes);
+  (globalThis.crypto as Crypto).getRandomValues(b);
+  return Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+}
+
 export async function connectLocalWallet(
   cfg: MidnightConfig,
-  opts: { seed?: string; nodeUrl?: string; syncMode?: "all" | "dust-only" } = {},
+  opts: {
+    seed?: string;
+    nodeUrl?: string;
+    syncMode?: "all" | "dust-only";
+    /** Cached shielded+dust state to RESTORE (resume sync) instead of scanning from genesis. */
+    cachedState?: CachedWalletState;
+  } = {},
 ): Promise<ConnectedWallet> {
-  const urls: NetworkUrls = {
-    indexer: cfg.indexer,
-    indexerWS: cfg.indexerWS,
-    node: opts.nodeUrl ?? cfg.nodeUri ?? "http://127.0.0.1:9944",
-    proofServer: cfg.proofServer,
-    id: cfg.networkId,
-  };
-  const provider = await MidnightLocalConnector.instance().connectFromSeed({
-    seed: opts.seed,
-    networkId: cfg.networkId,
-    networkUrls: urls,
-    syncMode: opts.syncMode ?? "all",
-  });
-  const api = provider.getConnection().api as unknown as MidnightLocalApi;
+  // Lazily pull in the heavy wallet-sdk (WASM) only on the build path.
+  const { buildWalletFacadeCached } = await import("./facade.ts");
+  const seed = opts.seed ?? randomHexSeed();
+  const built = await buildWalletFacadeCached(
+    {
+      indexer: cfg.indexer,
+      indexerWS: cfg.indexerWS,
+      node: opts.nodeUrl ?? cfg.nodeUri ?? "http://127.0.0.1:9944",
+      proofServer: cfg.proofServer,
+    },
+    seed,
+    cfg.networkId,
+    opts.cachedState,
+  );
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const coinPkHex = String((built.zswapSecretKeys as any).coinPublicKey ?? "").replace(/^0x/, "");
   return {
     kind: "local",
-    seed: api.seed,
+    seed,
     networkId: cfg.networkId,
-    unshieldedAddress: api.unshieldedAddress,
-    shieldedAddress: api.shieldedAddress,
-    shieldedAddressBech32: toBech32mShieldedAddress(api.walletResult, cfg.networkId),
-    dustAddress: api.dustAddress,
-    walletFacade: api.walletFacade,
-    walletResult: api.walletResult,
+    unshieldedAddress: built.unshieldedAddress,
+    shieldedAddress: coinPkHex,
+    shieldedAddressBech32: toBech32mShieldedAddress(built, cfg.networkId),
+    dustAddress: built.dustAddress,
+    walletFacade: built.wallet,
+    walletResult: built,
   };
 }
