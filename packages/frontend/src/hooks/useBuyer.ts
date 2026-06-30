@@ -43,6 +43,9 @@ export interface UseBuyer {
   cancelHolding: (walletId: string) => Promise<void>;
   /** Return all my holdings for a NIGHT refund (while open). */
   cancelAll: () => Promise<void>;
+  /** (Lace) Refund `qty` held TOKENX → NIGHT: POSTs a cancel offer; the operator settles it
+   *  immediately via the contract's `cancel` circuit (refund lands in your shielded key). */
+  refund: (qty: number) => Promise<void>;
   /** Forget the local buyer identity (does not touch chain). */
   forget: () => void;
   busy: boolean;
@@ -216,6 +219,33 @@ export function useBuyer(state: HarnessState | null, refresh: () => void, target
     }
   }, [myWallets, refresh, client]);
 
+  // (Lace) Refund held TOKENX for NIGHT. The buyer never builds a contract call: it POSTs a
+  // TOKENX-input-only cancel offer (makeIntent), the node routes it straight to the operator,
+  // and the operator merges it into the `cancel` circuit — which refunds price·qty NIGHT to the
+  // holder's shielded coin key. Settles immediately (no 90% gate on refunds, while the sale is open).
+  const refund = useCallback(
+    async (qty: number) => {
+      const ticker = state?.campaign?.tokenName?.trim() || "TOKENX";
+      if (qty <= 0) return;
+      setBusy(true);
+      setError(null);
+      setDone(null);
+      try {
+        const { walletKind } = await import("../client/walletStore");
+        if (walletKind() !== "injected") throw new Error("refund requires the browser wallet (Lace)");
+        if (!client.postCancel) throw new Error("refund isn't supported in this mode");
+        await client.postCancel(qty, targetContract);
+        setDone(`Refunding ${qty.toLocaleString()} ${ticker} → NIGHT — the operator is settling…`);
+        refresh();
+      } catch (e) {
+        setError(msg(e));
+      } finally {
+        setBusy(false);
+      }
+    },
+    [state, refresh, client, targetContract],
+  );
+
   const forget = useCallback(() => setIds([]), []);
 
   return {
@@ -229,6 +259,7 @@ export function useBuyer(state: HarnessState | null, refresh: () => void, target
     prepurchase,
     cancelHolding,
     cancelAll,
+    refund,
     forget,
     busy,
     busyId,

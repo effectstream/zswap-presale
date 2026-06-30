@@ -46,7 +46,8 @@ import {
 } from "./wallet-manager.ts";
 import { buildOffers } from "./offer-builder.ts";
 import { exchangeAll, autoBatchIfReady, startSettlement } from "./exchange.ts";
-import { cancelAll } from "./cancel.ts";
+import { exchangeProvenBuyerOffers } from "./real-buyer.ts";
+import { cancelAll, cancelProvenBuyerOffer } from "./cancel.ts";
 import { withdraw } from "./withdraw.ts";
 import { redeploy } from "./deploy.ts";
 
@@ -334,6 +335,42 @@ app.post("/api/start", async (req, reply) => {
     send(reply, 200, { started: true, batches: result.batches });
   } catch (e) {
     handleError(reply, e, "start");
+  }
+});
+
+// ────────────────────────────────────────────────────────────────────────────
+// POST /api/settle-offer {kind, provenTx(hex), tokens, night, buyerAddress?, contractAddress?}
+// — settle ONE buyer offer immediately, instead of the 90% batch: [E] an ungated (post-90%) buy,
+// or [D] a cancel/refund. buy → merge into the gated `exchange`; cancel → merge into `cancel`
+// (refunds NIGHT to buyerAddress). Serialized against the batch settlement. The node calls this
+// fire-and-forget; the buyer's wallet observes the result shortly after.
+// ────────────────────────────────────────────────────────────────────────────
+app.post("/api/settle-offer", async (req, reply) => {
+  const body = (req.body as any) ?? {};
+  const kind = body.kind === "cancel" ? "cancel" : "buy";
+  const provenHex = String(body.provenTx ?? "").replace(/^0x/i, "").toLowerCase();
+  const tokens = BigInt(body.tokens ?? 0);
+  const night = BigInt(body.night ?? 0);
+  const buyerAddress = typeof body.buyerAddress === "string" ? body.buyerAddress : "";
+  const contractAddress = typeof body.contractAddress === "string" ? body.contractAddress.trim() : "";
+  if (!/^[0-9a-f]+$/.test(provenHex) || provenHex.length < 2) return send(reply, 400, { error: "provenTx (hex) required" });
+  if (tokens <= 0n) return send(reply, 400, { error: "tokens must be > 0" });
+  if (contractAddress && contractAddress !== store.contractAddress) {
+    return send(reply, 409, { error: `operator tracks ${store.contractAddress || "(none)"}, not ${contractAddress}` });
+  }
+  try {
+    const provenTx = new Uint8Array(Buffer.from(provenHex, "hex"));
+    const result = await serialize(async () => {
+      if (kind === "cancel") {
+        if (!buyerAddress) throw new Error("cancel requires buyerAddress (the NIGHT refund recipient)");
+        return { kind, blockHash: await cancelProvenBuyerOffer(provenTx, tokens, night, buyerAddress) };
+      }
+      const r = await exchangeProvenBuyerOffers([provenTx], tokens, night);
+      return { kind, blockHash: r.blockHash };
+    });
+    send(reply, 200, { settled: true, ...result });
+  } catch (e) {
+    handleError(reply, e, "settle-offer");
   }
 });
 

@@ -44,10 +44,11 @@ export function validateProvenOffer(
   const TOKENX_COLOR = tokenXColor(contractAddress);
   const seg = checkImbalances(tx, SEGMENT, NIGHT_COLOR, TOKENX_COLOR);
   // buy: the buyer provides NIGHT (+night) and takes TOKENX (-tokens) — the gated/ungated
-  // `exchange` mints the TOKENX + banks the NIGHT. cancel/refund is the exact mirror: the
-  // holder provides TOKENX (+tokens) and takes NIGHT back (-night) — the `cancel` circuit
-  // receives the TOKENX + refunds the NIGHT. Either way the merge nets to 0 in segment 0.
-  const wantNight = kind === "cancel" ? -night : night;
+  // `exchange` mints the TOKENX + banks the NIGHT. cancel/refund: the holder provides only
+  // TOKENX (+tokens) as a ZSwap input and NO NIGHT output (NIGHT delta 0) — the `cancel`
+  // circuit absorbs the TOKENX and sends the NIGHT refund from its vault to the holder's coin
+  // key. Either way the merge with the contract call nets to 0 in segment 0.
+  const wantNight = kind === "cancel" ? 0n : night;
   const wantToken = kind === "cancel" ? tokens : -tokens;
   if (seg.a !== wantNight) throw new Error(`${kind} offer NIGHT delta ${seg.a} != expected ${wantNight}`);
   if (seg.b !== wantToken) throw new Error(`${kind} offer TOKENX delta ${seg.b} != expected ${wantToken}`);

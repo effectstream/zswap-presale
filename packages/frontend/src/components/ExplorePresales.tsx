@@ -212,6 +212,20 @@ function PresaleDetail({
     setQty("");
   }
 
+  // [D] refund: a holder returns some/all of their TOKENX for NIGHT while the sale is open. It
+  // POSTs a TOKENX-input cancel offer (makeIntent) the operator settles immediately via the
+  // contract's refund circuit. Once the sale locks (status===1) refunds are disabled — the
+  // banked NIGHT is frozen (the [E] lock).
+  const [refundQty, setRefundQty] = useState("");
+  const rn = Math.floor(parseFloat(refundQty.replace(/,/g, "")) || 0);
+  const tooMuchRefund = rn > buyer.heldTokens;
+  const canRefund = !locked && rn > 0 && !tooMuchRefund && !buyer.busy;
+  async function submitRefund() {
+    if (!canRefund) return;
+    await buyer.refund(rn);
+    setRefundQty("");
+  }
+
   const buyLabel = locked
     ? "Sale locked"
     : !buyable
@@ -268,6 +282,60 @@ function PresaleDetail({
               <>committed <b className="zs-num">{fmt(buyer.committedTokens)} {meta.ticker}</b> (settling at 90%)</>
             ) : null}
           </span>
+        </div>
+      ) : null}
+
+      {/* ── [D] refund — holders return TOKENX for NIGHT while the sale is open (Lace) ── */}
+      {buyer.heldTokens > 0 && !locked ? (
+        <div className="pcard__buy" style={{ marginTop: 10 }}>
+          <div className="buy__top">
+            <div className="zs-field-label">Refund {meta.ticker} → NIGHT</div>
+            <button type="button" className="buy__max" onClick={() => setRefundQty(String(buyer.heldTokens))} title="Refund everything you hold">
+              ALL · {fmt(buyer.heldTokens)}
+            </button>
+          </div>
+
+          <div className="zs-field buy__row">
+            <input
+              className="zs-amount"
+              value={refundQty}
+              onChange={(e) => setRefundQty(e.target.value.replace(/[^0-9,]/g, ""))}
+              placeholder="0"
+              inputMode="numeric"
+              aria-label="Refund quantity"
+              style={{ color: refundQty ? "var(--ink)" : "var(--ink-4)" }}
+            />
+            <span className="buy__unit">
+              <Coin meta={meta} size="sm" /> {meta.ticker}
+            </span>
+          </div>
+
+          <div className="buy__meta">
+            <span className="buy__cost">
+              You get · <b className={`zs-num${tooMuchRefund ? " is-bad" : ""}`}>{fmt(rn * price)} NIGHT</b>
+            </span>
+          </div>
+
+          {tooMuchRefund ? (
+            <div className="buy__err">
+              You only hold <b className="zs-num">{fmt(buyer.heldTokens)}</b> {meta.ticker}.
+            </div>
+          ) : null}
+
+          <button
+            type="button"
+            className={`zs-btn zs-btn--block${canRefund ? " zs-btn--primary" : ""}`}
+            style={{ marginTop: 12 }}
+            onClick={() => void submitRefund()}
+            disabled={!canRefund}
+          >
+            <Icon.shield /> {buyer.busy ? "Working…" : "Refund → NIGHT"}
+          </button>
+
+          <div className="buy__note">
+            Returns your {meta.ticker} as a shielded ZSwap; the operator settles it immediately via the
+            contract’s refund circuit and sends the NIGHT back to your wallet. Available until the sale locks.
+          </div>
         </div>
       ) : null}
 

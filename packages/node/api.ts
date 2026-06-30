@@ -126,6 +126,7 @@ export const apiRouter: StartConfigApiRouter = async function (
     const provenHex = String(body.provenTx ?? "").replace(/^0x/i, "").toLowerCase();
     const buyerAddress = typeof body.buyerAddress === "string" ? body.buyerAddress : null;
     const contractAddr = String(body.contractAddress ?? "").trim() || midnightContract?.contractAddress;
+    const kind: "buy" | "cancel" = body.kind === "cancel" ? "cancel" : "buy";
     if (tokens <= 0n) return reply.code(400).send({ error: "tokens must be > 0" });
     if (!/^[0-9a-f]+$/.test(provenHex) || provenHex.length < 2) return reply.code(400).send({ error: "provenTx (hex) required" });
     if (!contractAddr) return reply.code(400).send({ error: "no contract address (deploy or track a presale first)" });
@@ -140,7 +141,7 @@ export const apiRouter: StartConfigApiRouter = async function (
     let nullifiers: string[];
     let inputRoots: string[];
     try {
-      ({ nullifiers, inputRoots } = validateProvenOffer(new Uint8Array(Buffer.from(provenHex, "hex")), tokens, night, contractAddr));
+      ({ nullifiers, inputRoots } = validateProvenOffer(new Uint8Array(Buffer.from(provenHex, "hex")), tokens, night, contractAddr, kind));
     } catch (e: any) {
       return reply.code(400).send({ error: `invalid offer: ${e?.message ?? e}` });
     }
@@ -163,6 +164,29 @@ export const apiRouter: StartConfigApiRouter = async function (
       if (!known) return reply.code(409).send({ error: `input merkle root not a known recent chain root (${r.slice(0, 18)}…)` });
     }
 
+    // [D]/[E] immediate settle: a cancel, or a buy that's already ungated (post-90% / gate-free),
+    // is settled RIGHT AWAY by the operator instead of waiting for the 90% batch. We don't store it
+    // in the pending table — the chain nullifier already prevents double-spend. Fire the operator
+    // non-blocking; the buyer's wallet observes the result shortly after.
+    const soldNow = BigInt(camp.tokens_sold ?? 0);
+    const t90 = BigInt(camp.threshold90 ?? 0);
+    const ungated = t90 <= 0n || soldNow >= t90;
+    if (kind === "cancel" || ungated) {
+      fetch(`${OPERATOR_BASE}/api/settle-offer`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ kind, provenTx: provenHex, tokens: tokens.toString(), night: night.toString(), buyerAddress, contractAddress: contractAddr }),
+      })
+        .then(async (res: any) => {
+          if (!res.ok) console.warn(`[PRESALE] operator /api/settle-offer ${res.status}: ${(await res.text().catch(() => "")).slice(0, 200)}`);
+        })
+        .catch((e: any) => console.warn(`[PRESALE] operator /api/settle-offer unreachable (${e?.message ?? e})`));
+      emitAppEvent({ type: "offer_accepted", contractAddress: contractAddr, offerId: `${kind}-immediate`, tokens: tokens.toString(), night: night.toString() });
+      console.log(`[PRESALE] ${kind} offer → immediate settle (${kind === "cancel" ? "cancel" : "ungated buy"}) for ${contractAddr.slice(0, 12)}…`);
+      return { settling: true, kind, tokens: tokens.toString(), night: night.toString() };
+    }
+
+    // Gated buy (pre-90%): store + accumulate toward the 90% batch.
     // Insert the offer, then its nullifiers. The offer_nullifiers PK is the chain-wide dedup:
     // a coin already backing a pending offer returns 0 rows → undo (cascade) + reject.
     const id = "off_" + crypto.randomUUID();

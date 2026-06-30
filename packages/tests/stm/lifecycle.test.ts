@@ -69,6 +69,34 @@ async function waitForBalancer(): Promise<void> {
 }
 
 /**
+ * Build a proven, BOUND cancel offer for the [D] refund path: the holder spends `tokens`
+ * TOKENX as the ONLY input (no output) — the mirror of real-buyer's buildProvenBuyerOffer
+ * (NIGHT-in → TOKENX-out). The operator's `cancel` call absorbs this TOKENX and refunds the
+ * NIGHT. In production Lace builds the identical shape via makeIntent([{TOKENX in}], [],
+ * {payFees:false}); here we build it from the test buyer's local wallet so the refund path is
+ * exercised headless. Uses findExactCoin, so the buyer must hold an exact `tokens`-TOKENX coin.
+ */
+async function buildProvenCancelOffer(buyer: any, tokens: bigint, contractAddress: string): Promise<Uint8Array> {
+  const { tokenXColor, findExactCoin, ZswapOffer, Transaction, SEGMENT, waitForShieldedSync } = await import(
+    "../../operator/src/midnight.ts"
+  );
+  const { getMasterProviders } = await import("../../operator/src/wallet-manager.ts");
+  const providers = await getMasterProviders();
+  const TOKENX = tokenXColor(contractAddress);
+  const w = buyer.handle.result.wallet;
+  await waitForShieldedSync(w);
+  const { localState, coin } = await findExactCoin(w, TOKENX, tokens);
+  const [, tokenInput] = localState.spend(buyer.handle.result.zswapSecretKeys, coin, SEGMENT);
+  const tokenInputOffer = ZswapOffer.fromInput(tokenInput, TOKENX, tokens);
+  // A bare TOKENX-input offer (no contract call, no output) — unbalanced on its own; it only
+  // nets once merged with the `cancel` call. BOUND wire form (matches Lace makeIntent), so the
+  // operator merges it binding⊕binding into the bound cancel call.
+  const unproven: any = Transaction.fromParts("undeployed", tokenInputOffer, undefined, undefined);
+  const proven: any = await providers.proofProvider.proveTx(unproven);
+  return proven.bind().serialize() as Uint8Array;
+}
+
+/**
  * The headline "hard parts": multiple users + a SERIES of batches crossing 90% → lock.
  *   target 5, price 10, released → threshold90 = 4.
  *   5 buyers × 1 token, BATCH_LIMIT=4 → 2 batches:
@@ -326,6 +354,67 @@ export async function postedOfferBatchTest(): Promise<void> {
     const w = buyer.handle.result.wallet;
     await waitForShieldedSync(w);
     return (await readShieldedBalance(w, tokenXColor(contractAddress))) === 1n;
+  });
+}
+
+/**
+ * [D]/[E] immediate settle — the wallet-first refund + ungated-buy paths the operator's
+ * /api/settle-offer exposes. Unlike the 90% batch, each settles ONE buyer offer right away
+ * (the node routes a cancel, or a post-90% buy, straight here):
+ *   - [E] ungated buy: exchangeProvenBuyerOffers([offer]) settles a single buy immediately;
+ *   - [D] refund:      cancelProvenBuyerOffer merges the holder's TOKENX-input offer into the
+ *                      `cancel` call → refunds price·tokens shielded NIGHT to the holder's key.
+ * One buyer buys 1 (sold 1), then refunds it (sold 0, cancelCount 1); we assert the refunded
+ * NIGHT actually lands in the buyer's shielded balance — proving the recipient/encMap decode
+ * from the bech32m address. (Partial refunds are a Lace coin-selection detail; the operator
+ * code under test is identical, so a full single-token refund exercises it faithfully.)
+ */
+export async function immediateSettleTest(): Promise<void> {
+  const { op, providers } = await bootOperator();
+  const { buildProvenBuyerOffer, exchangeProvenBuyerOffers } = await import("../../operator/src/real-buyer.ts");
+  const { cancelProvenBuyerOffer } = await import("../../operator/src/cancel.ts");
+  const { readShieldedBalance, tokenXColor, NIGHT_COLOR, waitForShieldedSync } = await import(
+    "../../operator/src/midnight.ts"
+  );
+
+  const { contractAddress } = await op.redeploy({ price: PRICE, target: 10n, nightReleased: true, tokenName: "Refund" });
+  const [buyer] = await op.createAndFundBuyers(1, 1, 1, PRICE);
+  await waitForBalancer();
+  const TOKENX = tokenXColor(contractAddress);
+  const w = buyer.handle.result.wallet;
+
+  // [E] ungated buy — settle a SINGLE posted offer immediately (the operator path the node hits
+  // for a post-90% buy; exchangeProvenBuyerOffers always carries the intermediary secret, so it
+  // settles a single offer the same way the 90% batch settles many).
+  const buyOffer = await buildProvenBuyerOffer(buyer, 1n, PRICE, contractAddress);
+  await assert("immediate-buy: exchangeProvenBuyerOffers settles one offer (sold 1, exchangeCount 1, open)", async () => {
+    await exchangeProvenBuyerOffers([buyOffer], 1n, PRICE);
+    const c = await op.readOnChainCampaign(providers, contractAddress);
+    return !!c && c.tokensSold === 1n && c.exchangeCount === 1n && c.status === 0;
+  });
+  await assert("immediate-buy: buyer received 1 TOKENX on-chain", async () => {
+    await waitForShieldedSync(w);
+    return (await readShieldedBalance(w, TOKENX)) === 1n;
+  });
+
+  // Capture the buyer's NIGHT before the refund so we assert the refund DELTA exactly (robust to
+  // any funding buffer): the cancel must add exactly PRICE NIGHT to the buyer's shielded key.
+  await waitForShieldedSync(w);
+  const nightBefore = await readShieldedBalance(w, NIGHT_COLOR);
+
+  // [D] refund — the holder spends their TOKENX (a TOKENX-input-only offer); the operator merges
+  // it into the `cancel` call, which absorbs the TOKENX and refunds PRICE NIGHT to the buyer.
+  const cancelOffer = await buildProvenCancelOffer(buyer, 1n, contractAddress);
+  await assert("refund: cancelProvenBuyerOffer settles (sold 1→0, cancelCount 1, still open)", async () => {
+    await cancelProvenBuyerOffer(cancelOffer, 1n, PRICE, buyer.shieldedAddress);
+    const c = await op.readOnChainCampaign(providers, contractAddress);
+    return !!c && c.tokensSold === 0n && c.cancelCount === 1n && c.status === 0;
+  });
+  await assert("refund: buyer returned the TOKENX (→ 0) and the PRICE NIGHT refund landed in their key", async () => {
+    await waitForShieldedSync(w);
+    const tokenx = await readShieldedBalance(w, TOKENX);
+    const nightAfter = await readShieldedBalance(w, NIGHT_COLOR);
+    return tokenx === 0n && nightAfter - nightBefore === PRICE;
   });
 }
 

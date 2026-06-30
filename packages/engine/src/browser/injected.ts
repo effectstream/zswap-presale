@@ -164,11 +164,14 @@ export async function buildCancelOfferViaConnector(
   w: InjectedWallet,
   contractAddress: string,
   tokens: bigint,
-  night: bigint,
 ): Promise<string> {
+  // CANCEL/refund offer: provide `tokens` TOKENX as a ZSwap INPUT only — there is NO NIGHT output
+  // here. The contract's `cancel` circuit receives the TOKENX and sends the NIGHT refund from its
+  // vault to the buyer's coin key (a buyer-side NIGHT output would double-count). The wallet may
+  // note the intent has no self-output; that's expected — the refund arrives via the merged call.
   const { tx } = await w.api.makeIntent(
     [{ kind: "shielded", type: tokenXColor(contractAddress) as RawTokenHex, value: tokens }],
-    [{ kind: "shielded", type: NIGHT_COLOR as RawTokenHex, value: night, recipient: w.shieldedAddress }],
+    [],
     { intentId: 1, payFees: false },
   );
   return connectorTxToHex(tx);

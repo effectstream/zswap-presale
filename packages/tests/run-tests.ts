@@ -67,6 +67,7 @@ async function main(): Promise<void> {
       withdrawFrozenTest,
       autoBatchTriggerTest,
       postedOfferBatchTest,
+      immediateSettleTest,
       livenessTest,
     } = await import("./stm/lifecycle.test.ts");
     await multiBatchLifecycleTest();
@@ -75,6 +76,7 @@ async function main(): Promise<void> {
     await withdrawFrozenTest();
     await autoBatchTriggerTest();
     await postedOfferBatchTest();
+    await immediateSettleTest();
     await livenessTest();
 
     printSummary();

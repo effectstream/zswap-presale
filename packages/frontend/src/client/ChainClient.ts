@@ -144,19 +144,17 @@ async function clientPostOffer(totalToken: bigint, contractAddress?: string): Pr
     The operator settles it immediately via the contract's `cancel` circuit. Injected-only:
     the local seed wallet's refund path stays the operator `cancel` (api.cancel). */
 async function clientPostCancel(totalToken: bigint, contractAddress?: string): Promise<{
-  offerId: string;
   shieldedAddress?: string;
 }> {
   const eng = await import("@midnight-preorder/engine/browser");
   const { getActiveWallet } = await import("./walletStore");
   const cfg = await eng.fetchMidnightConfig(contractAddress);
-  const ledger = await eng.readContractLedger(cfg);
-  const price = BigInt(ledger?.price ?? "0");
-  const totalNight = price * totalToken;
-
   const aw = getActiveWallet();
   if (aw?.kind !== "injected") throw new Error("refund requires the browser wallet (Lace)");
-  const provenTxHex = await eng.buildCancelOfferViaConnector(aw.wallet, cfg.contractAddress, totalToken, totalNight);
+  // The cancel offer is TOKENX-input only; the node computes the NIGHT refund (price·tokens) from
+  // the indexed campaign and the operator settles it via the contract's `cancel` circuit, which
+  // refunds the NIGHT to your shielded coin key.
+  const provenTxHex = await eng.buildCancelOfferViaConnector(aw.wallet, cfg.contractAddress, totalToken);
   const res = await fetch("/sync/api/offers", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -164,7 +162,7 @@ async function clientPostCancel(totalToken: bigint, contractAddress?: string): P
   });
   const text = await res.text();
   if (!res.ok) throw new Error(`POST /sync/api/offers ${res.status}: ${text.slice(0, 300)}`);
-  return { ...(JSON.parse(text) as { offerId: string }), shieldedAddress: aw.wallet.shieldedAddress };
+  return { shieldedAddress: aw.wallet.shieldedAddress };
 }
 
 export const presaleClient: PresaleClient = {
