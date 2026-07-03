@@ -47,6 +47,8 @@ async function run<T>(fn: (m: typeof import("@midnight-preorder/engine/browser")
 export async function mintShielded(amount: bigint): Promise<{ txHash: string }> {
   const cfg = await tokenswapConfig();
   const wallet = await getWallet(cfg);
+  console.log("🔎[wallet-route] mintShielded → wallet.kind=", wallet.kind,
+    "addr=", wallet.shieldedAddressBech32?.slice(0, 28), "→", wallet.kind === "extension" ? "CONNECTOR path (Lace)" : "LOCAL/JS path");
   return run((m) => m.swapMintShielded(wallet, cfg as any, amount));
 }
 

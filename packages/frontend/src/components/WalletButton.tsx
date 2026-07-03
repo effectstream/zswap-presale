@@ -129,7 +129,17 @@ function AddrRow({ label, value }: { label: string; value: string }) {
 export function WalletButton() {
   const w = useWallet();
   const [open, setOpen] = useState(false);
+  const [exts, setExts] = useState<{ name: string; icon: string }[]>([]);
   const menuRef = useRef<HTMLDivElement>(null);
+
+  // When the DISCONNECTED picker opens, discover injected extension wallets (Lace, …) so they
+  // can be offered alongside the built-in ZSwap wallet. Skipped for the connected-state menu.
+  useEffect(() => {
+    if (!open || w.status === "connected") return;
+    let cancelled = false;
+    void w.listExtensions().then((list) => { if (!cancelled) setExts(list); }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [open, w.status]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Close the dropdown on an OUTSIDE click or Escape — NOT on mouseleave. mouseleave snapped the
   // menu shut whenever the async balances/addresses loaded and reflowed it (or the cursor sat at an
@@ -158,7 +168,9 @@ export function WalletButton() {
       return;
     }
     w.setConnectPromptOpen(false);
-    void w.connect();
+    // Show the wallet PICKER (built-in + extensions) rather than auto-connecting the built-in
+    // wallet — otherwise an action-first click (Faucet/Commit/Deploy) would silently bypass Lace.
+    setOpen(true);
   }, [w.connectPromptOpen, w.status]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (w.status === "connecting") {
@@ -192,14 +204,50 @@ export function WalletButton() {
     );
   }
 
-  // idle / error — a single connect affordance. Clicking flips connectPromptOpen, which the
-  // effect above turns into a connect() (and the wallet approval popup). The built-in wallet
-  // works on every network, so there's no extension discovery / install hints anymore.
+  // idle / error — a wallet PICKER of injected browser-extension wallets (Lace, …) →
+  // connectExtension(name) (the extension shows its own approval).
+  //
+  // NOTE: the built-in "ZSwap Wallet" row is intentionally HIDDEN — Lace (the DApp-connector)
+  // is the only supported way to build a ZSwap here. The built-in wallet code (WalletContext
+  // connect / connectPromptOpen / walletStore.getWallet) is deliberately KEPT so it can be
+  // re-enabled for e2e testing by restoring the row below.
   return (
-    <div className="wallet">
-      <button type="button" className="zs-btn zs-btn--ghost" onClick={() => w.setConnectPromptOpen(true)}>
+    <div className="wallet" ref={menuRef}>
+      <button type="button" className="zs-btn zs-btn--ghost" onClick={() => setOpen((o) => !o)}>
         <Icon.shield /> Connect wallet
       </button>
+      {open ? (
+        <div className="wallet__menu">
+          <div className="wallet__head">Choose a wallet{w.networkId ? ` · ${w.networkId}` : ""}</div>
+          {/* Built-in "ZSwap Wallet" row hidden on purpose — keep for e2e re-enable:
+          <button
+            type="button"
+            className="wallet__item"
+            onClick={() => { setOpen(false); w.setConnectPromptOpen(true); }}
+          >
+            ZSwap Wallet <span style={{ color: "var(--ink-2)" }}>· built-in</span>
+          </button>
+          */}
+          {exts.map((x) => (
+            <button
+              type="button"
+              key={x.name}
+              className="wallet__item"
+              onClick={() => { setOpen(false); void w.connectExtension(x.name); }}
+            >
+              {x.icon ? (
+                <img src={x.icon} alt="" width={16} height={16} style={{ marginRight: 6, verticalAlign: "middle" }} />
+              ) : null}
+              {x.name} <span style={{ color: "var(--ink-2)" }}>· extension</span>
+            </button>
+          ))}
+          {exts.length === 0 ? (
+            <div className="wallet__note" style={{ margin: 0, padding: "6px 12px" }}>
+              No Midnight wallet detected — install Lace to connect.
+            </div>
+          ) : null}
+        </div>
+      ) : null}
       {w.error ? <div className="wallet__err" style={{ position: "absolute", right: 0, marginTop: 6 }}>{w.error}</div> : null}
     </div>
   );

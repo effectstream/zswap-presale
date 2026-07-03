@@ -41,7 +41,7 @@ import {
   type UnprovenOffer,
 } from "./midnight.ts";
 import { getMasterProviders } from "./wallet-manager.ts";
-import { checkImbalances, deserializeProvenBuyerOffer } from "./exchange.ts";
+import { checkImbalances, deserializeProvenBuyerOffer, decodePostedOffer } from "./exchange.ts";
 import { verifyOfferWellFormed, collectNullifiers } from "./validator.ts";
 import { extractOfferInputRoots } from "./extract-root.ts";
 
@@ -116,12 +116,27 @@ export function validatePostedOffer(
   if (!store.tokenswapAddress) {
     throw new Error("operator has no tokenswap (USDMx) address set — deploy a presale (or call /api/tokenswap/config) first");
   }
-  const tx = deserializeProvenBuyerOffer(provenTx); // throws on a malformed / wrong-stage blob
+  // Stage-tolerant decode: a DApp-connector wallet (Lace) POSTs a BOUND ("binding" /
+  // pedersen-schnorr) offer via makeIntent; our built-in wallet POSTs an unbound
+  // ("pre-binding" / embedded-fr) one. Accept either.
+  const { tx, stage } = decodePostedOffer(provenTx); // throws only on a truly malformed blob
   const TOKENX_COLOR: RawTokenType = tokenXColor(contractAddress);
   const USDMX_COLOR: RawTokenType = tokenXColor(store.tokenswapAddress); // the payment token
+  // Log per-segment imbalances — reveals which segment the wallet placed the legs in
+  // (segment 0 must carry them, else the merged exchange won't net).
+  const perSeg: Record<string, { usdmx: string; tokenx: string }> = {};
+  for (const s of [0, 1, 2]) {
+    try {
+      const r = checkImbalances(tx, s, USDMX_COLOR, TOKENX_COLOR);
+      if (r.a !== 0n || r.b !== 0n) perSeg[`seg${s}`] = { usdmx: r.a.toString(), tokenx: r.b.toString() };
+    } catch {
+      /* segment absent */
+    }
+  }
+  emit("offers", `posted offer: stage=${stage} imbalances=${JSON.stringify(perSeg)}`);
   const seg = checkImbalances(tx, SEGMENT, USDMX_COLOR, TOKENX_COLOR);
-  if (seg.a !== night) throw new Error(`offer USDMx delta ${seg.a} != expected +${night} (price·tokens)`);
-  if (seg.b !== -tokens) throw new Error(`offer TOKENX delta ${seg.b} != expected -${tokens}`);
+  if (seg.a !== night) throw new Error(`offer USDMx delta ${seg.a} != expected +${night} (price·tokens) [stage=${stage}, segments=${JSON.stringify(perSeg)}]`);
+  if (seg.b !== -tokens) throw new Error(`offer TOKENX delta ${seg.b} != expected -${tokens} [stage=${stage}, segments=${JSON.stringify(perSeg)}]`);
   // Crypto: verify the ZK proofs (rejects forged offers that would inflate the 90% count).
   verifyOfferWellFormed(tx, new Date());
   return { nullifiers: collectNullifiers(tx), inputRoots: extractOfferInputRoots(tx) };
