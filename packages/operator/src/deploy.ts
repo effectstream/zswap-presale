@@ -14,15 +14,16 @@
  * the initial private state must carry the SAME secrets.
  */
 
-import { deployMidnightContract, type DeployConfig } from "@effectstream/midnight-contracts/deploy";
-import { midnightNetworkConfig } from "@effectstream/midnight-contracts/midnight-env";
-import { PreorderContract, createWitnesses } from "@midnight-preorder/contract-preorder";
+import { deployContract } from "@midnight-ntwrk/midnight-js-contracts";
+import { writeFileSync } from "node:fs";
+import { createWitnesses } from "@midnight-preorder/contract-preorder";
 
 import { store } from "./store.ts";
 import { emit } from "./events.ts";
-import { CONTRACTS_MIDNIGHT, PRIVATE_STATE_ID, PRIVATE_STATE_STORE, derivePresaleSecrets } from "./midnight.ts";
-import { stopAllBuyers } from "./wallet-manager.ts";
+import { PRIVATE_STATE_ID, ADDRESS_JSON, derivePresaleSecrets } from "./midnight.ts";
+import { stopAllBuyers, getMasterProviders } from "./wallet-manager.ts";
 import { getTokenswapAddress } from "./tokenswap.ts";
+import { getCompiledContract } from "./contract.ts";
 
 // Token domain separator — must match the TOKENX color midnight.ts derives (08×32). It's
 // also the USDMx domain (the tokenswap deploys with the same 0x08×32), so the presale
@@ -87,29 +88,25 @@ export async function redeploy(params: DeployParams = {}): Promise<{ contractAdd
     { price, decimals, scale, targetFull, target, threshold90, nightMode, tokenName, tokenSymbol },
   );
 
-  const config: DeployConfig = {
-    contractName: "contract-preorder",
-    contractFileName: "contract-preorder.json",
-    contractClass: (PreorderContract as any).Contract,
-    // The witness map MUST return the real secrets so the constructor computes the
-    // matching commitments (intermediaryAuth / ownerAuth).
-    witnesses: createWitnesses(intermediarySecret, ownerSecret),
+  // Deploy through the operator's LIVE master wallet (continuously synced) — NOT a throwaway.
+  // deployMidnightContract built a fresh per-deploy wallet whose dust SPEND proof the node rejects as
+  // stale → MalformedError::InvalidDustSpendProof (Invalid Transaction, Custom error 170). The master
+  // is the same continuously-synced wallet the batcher/exchange use, so its dust spend proof verifies.
+  // Mirrors exchange/cancel: getMasterProviders() + getCompiledContract(real role secrets). The witness
+  // map MUST return the real secrets so the constructor computes the matching auth commitments.
+  const compiledContract = getCompiledContract(createWitnesses(intermediarySecret, ownerSecret));
+  const providers = await getMasterProviders();
+  // initialState(ctx, initTokenDomain, initPrice, initDecimals, initScale, initTarget, initThreshold90, initAuthSalt, initNightMode, initTokenName, initTokenSymbol, initUsdmxDomain, initTokenswapAddr)
+  const deployed = await deployContract(providers, {
+    compiledContract,
     privateStateId: PRIVATE_STATE_ID,
     initialPrivateState: { intermediarySecret, ownerSecret },
-    privateStateStoreName: PRIVATE_STATE_STORE,
-    // baseDir so the deploy helper finds contract-preorder regardless of cwd.
-    baseDir: CONTRACTS_MIDNIGHT,
-    // initialState(ctx, initTokenDomain, initPrice, initDecimals, initScale, initTarget, initThreshold90, initAuthSalt, initNightMode, initTokenName, initTokenSymbol, initUsdmxDomain, initTokenswapAddr)
-    deployArgs: [TOKEN_DOMAIN, price, decimals, scale, target, threshold90, authSalt, nightMode, tokenName, tokenSymbol, TOKEN_DOMAIN, tokenswapAddrBytes],
-  };
-
-  const contractAddress = await deployMidnightContract(config, {
-    id: midnightNetworkConfig.id,
-    indexer: midnightNetworkConfig.indexer,
-    indexerWS: midnightNetworkConfig.indexerWS,
-    node: midnightNetworkConfig.node,
-    proofServer: midnightNetworkConfig.proofServer,
-  });
+    args: [TOKEN_DOMAIN, price, decimals, scale, target, threshold90, authSalt, nightMode, tokenName, tokenSymbol, TOKEN_DOMAIN, tokenswapAddrBytes],
+  } as any);
+  const contractAddress: string = deployed.deployTxData.public.contractAddress;
+  // Persist the address (deployMidnightContract used to write contract-preorder.<net>.json) so a
+  // restart re-loads the campaign.
+  writeFileSync(ADDRESS_JSON, JSON.stringify({ contractAddress }, null, 2));
 
   // Stop buyer wallets from the previous campaign, reset the store, re-point.
   await stopAllBuyers();
