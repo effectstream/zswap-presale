@@ -160,15 +160,25 @@ export function buildConnectorProviders(wallet: ConnectedWallet, cfg: MidnightCo
     } as never),
     walletProvider,
     midnightProvider: walletProvider,
-    /** Prove an unproven ledger tx via the extension's proving provider (its own proof server). */
+    /**
+     * Prove an unproven ledger tx. `getProvingProvider` is only in the newer DApp-connector API
+     * (v4.0.1+); older Lace builds don't expose it ("api.getProvingProvider is not a function").
+     * A self-contained call (mint/claim) carries no wallet-secret witness, so we can prove it via
+     * OUR proof server instead — same path the built-in wallet uses — making this version-tolerant.
+     * Prefer the wallet's prover when available (keeps proving in the wallet); else fall back.
+     */
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     async prove(unproven: any) {
-      const pp = await api.getProvingProvider(zkConfigProvider);
-      // Ledger's Transaction.prove(provider, costModel) needs BOTH args — the same way the
-      // http-client proof provider does it (CostModel.initialCostModel()). Omitting the cost
-      // model surfaces as "expected instance of _CostModel" from the WASM binding.
-      const { CostModel } = await import("@midnight-ntwrk/ledger-v8");
-      return unproven.prove(pp, CostModel.initialCostModel());
+      if (typeof api.getProvingProvider === "function") {
+        const pp = await api.getProvingProvider(zkConfigProvider);
+        // Ledger's Transaction.prove(provider, costModel) needs BOTH args — the same way the
+        // http-client proof provider does it (CostModel.initialCostModel()). Omitting the cost
+        // model surfaces as "expected instance of _CostModel" from the WASM binding.
+        const { CostModel } = await import("@midnight-ntwrk/ledger-v8");
+        return unproven.prove(pp, CostModel.initialCostModel());
+      }
+      console.warn("[wallet] api.getProvingProvider absent (older wallet API) — proving via our proof server");
+      return httpClientProofProvider(cfg.proofServer, zkConfigProvider).proveTx(unproven);
     },
     /**
      * Let the wallet fold the buyer's coin legs (e.g. the USDMx input + the received-token output

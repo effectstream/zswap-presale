@@ -4,6 +4,7 @@ import wasm from "vite-plugin-wasm";
 import nodePolyfills from "vite-plugin-node-stdlib-browser";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import os from "node:os";
 
 // The dashboard runs in two modes (VITE_PRESALE_MODE):
 //  - "harness": thin client over the test harness on /api (default; powers the e2e demo).
@@ -45,7 +46,12 @@ const ZK_DIRS = ["keys", "zkir"] as const;
 // (FetchZkConfigProvider → this origin), including the base zswap output/spend/sign circuits — so
 // we must serve them too. They live in the Midnight zk-params cache, versioned (…/zswap/<V>/…);
 // ledger-v8 uses generation 9 (override via MIDNIGHT_ZK_PARAMS_VERSION without a rebuild).
-const ZK_PARAMS_DIR = process.env.MIDNIGHT_ZK_PARAMS_DIR; // e.g. /zk-params (bind-mounted in docker)
+// Default to the standard local Midnight zk-params cache (the same one the proof server uses,
+// per the README) so the EXTENSION-wallet proving path works out of the box in `bun run dev`.
+// Docker/CI still override via MIDNIGHT_ZK_PARAMS_DIR (e.g. a bind-mounted /zk-params).
+const DEFAULT_ZK_PARAMS_DIR = resolve(os.homedir(), ".cache/midnight/zk-params");
+const ZK_PARAMS_DIR =
+  process.env.MIDNIGHT_ZK_PARAMS_DIR ?? (existsSync(DEFAULT_ZK_PARAMS_DIR) ? DEFAULT_ZK_PARAMS_DIR : undefined);
 const ZK_PARAMS_VERSION = process.env.MIDNIGHT_ZK_PARAMS_VERSION ?? "9";
 
 const ZK_FILES = [

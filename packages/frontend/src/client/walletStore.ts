@@ -186,8 +186,17 @@ export function disconnect(opts: { forget?: boolean } = {}): void {
  * legacy raw-hex seed to its equivalent phrase, or generate a fresh one — then persist the phrase.
  */
 export async function getWallet(cfg: MidnightConfig): Promise<ConnectedWallet> {
-  if (connected) return connected;
-  if (connecting) return connecting;
+  console.log("🔎[wallet-route] getWallet: connected.kind=", connected?.kind ?? "(none)",
+    "addr=", connected?.shieldedAddressBech32?.slice(0, 28) ?? "-", "connecting=", !!connecting);
+  if (connected) {
+    console.log("🔎[wallet-route] getWallet → RETURN cached connected, kind=", connected.kind);
+    return connected;
+  }
+  if (connecting) {
+    console.log("🔎[wallet-route] getWallet → RETURN in-flight LOCAL connect");
+    return connecting;
+  }
+  console.warn("🔎[wallet-route] getWallet → NO connected wallet — BUILDING A NEW LOCAL (built-in) wallet!");
   activeNetwork = cfg.networkId;
   const { connectLocalWallet, generateMnemonic, mnemonicToSeedHex, isValidMnemonic } = await import(
     "@midnight-preorder/engine/browser"
@@ -248,9 +257,15 @@ export async function extensionWalletOptions(): Promise<{ name: string; icon: st
  * as the active wallet (same `connected` slot the local wallet uses, so holdings/buy reuse it).
  */
 export async function connectExtension(networkId: string, walletName?: string): Promise<ConnectedWallet> {
-  if (connected && connected.kind === "extension") return connected;
+  console.log("🔎[wallet-route] connectExtension: name=", walletName, "networkId=", networkId, "prev connected.kind=", connected?.kind ?? "(none)");
+  if (connected && connected.kind === "extension") {
+    console.log("🔎[wallet-route] connectExtension → already extension, reuse");
+    return connected;
+  }
   const { connectExtensionWallet } = await import("@midnight-preorder/engine/browser");
   connected = await connectExtensionWallet(networkId, walletName);
+  console.log("🔎[wallet-route] connectExtension → SET connected kind=", connected.kind,
+    "addr=", connected.shieldedAddressBech32?.slice(0, 28), "hasConnectorApi=", !!connected.connectorApi);
   return connected;
 }
 

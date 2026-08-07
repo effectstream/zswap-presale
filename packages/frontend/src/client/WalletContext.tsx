@@ -4,7 +4,7 @@
 // reuse the same cached connection from walletStore.
 
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
-import { getWallet, importMnemonic, hasStoredWallet, walletAddress, isConnected, disconnect as storeDisconnect } from "./walletStore";
+import { getWallet, importMnemonic, hasStoredWallet, walletAddress, isConnected, disconnect as storeDisconnect, connectExtension as storeConnectExtension, extensionWalletOptions } from "./walletStore";
 import { requestApproval } from "./walletPrompt";
 
 export interface WalletState {
@@ -15,6 +15,11 @@ export interface WalletState {
   /** Connect the built-in ZSwap Wallet (a seed-based Midnight wallet with a per-network key in
       localStorage). Works on every network; shows a wallet-style approval popup. */
   connect: (walletName?: string) => Promise<void>;
+  /** Connect a browser-EXTENSION (DApp connector) wallet, e.g. Lace. Its keys stay in the
+      extension; the buy flow then routes through the connector path (Phase 2 under test). */
+  connectExtension: (walletName?: string) => Promise<void>;
+  /** Currently-injected browser-extension Midnight wallets, for the connect picker. */
+  listExtensions: () => Promise<{ name: string; icon: string }[]>;
   disconnect: (forget?: boolean) => void;
   /** Whether the header's "Connect wallet" menu is open. Shared so other CTAs (e.g. the
       Commit button) can prompt the user to connect by opening it. */
@@ -82,6 +87,27 @@ export function WalletProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  // Connect a browser-extension wallet (Lace, …). Unlike the built-in wallet there's no local
+  // approval popup — the extension shows its own. On success the buy/holdings flows reuse this
+  // connection (it lands in the same store slot), and the engine routes writes via the connector.
+  const connectExtension = useCallback(async (walletName?: string) => {
+    setError(null);
+    try {
+      const { fetchMidnightConfig } = await import("@midnight-preorder/engine/browser");
+      const cfg = await fetchMidnightConfig();
+      setNetworkId(cfg.networkId);
+      setStatus("connecting");
+      const w = await storeConnectExtension(cfg.networkId, walletName);
+      setAddress(w.shieldedAddressBech32 ?? w.shieldedAddress ?? null);
+      setStatus("connected");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+      setStatus("error");
+    }
+  }, []);
+
+  const listExtensions = useCallback(() => extensionWalletOptions(), []);
+
   const disconnect = useCallback((forget?: boolean) => {
     storeDisconnect({ forget });
     setAddress(null);
@@ -90,7 +116,7 @@ export function WalletProvider({ children }: { children: ReactNode }) {
 
   return (
     <WalletContext.Provider
-      value={{ status, address, networkId, error, connect, disconnect, connectPromptOpen, setConnectPromptOpen }}
+      value={{ status, address, networkId, error, connect, connectExtension, listExtensions, disconnect, connectPromptOpen, setConnectPromptOpen }}
     >
       {children}
     </WalletContext.Provider>

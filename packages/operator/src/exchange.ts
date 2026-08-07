@@ -27,7 +27,7 @@ import {
   createShieldedCoinInfo,
   findExactCoin,
   readOnChainCampaign,
-  submitViaBalancer,
+  submitToNode,
   waitForShieldedSync,
   sleep,
   // ledger primitives
@@ -270,32 +270,81 @@ async function exchangeOneBatch(
       : buyerLegs;
   }
 
-  // ── Prove the exchange call (+ any SIM legs), then MERGE the POSTed proven offers ──
+  // ── Prove the exchange call (+ any SIM legs) ──
   emit("exchange", "proving combined exchange tx…");
-  let merged: any = await providers.proofProvider.proveTx(exchangeUnproven);
-  for (const raw of postedProvenTxs) merged = merged.merge(deserializeProvenBuyerOffer(raw));
-  if (postedProvenTxs.length) {
-    emit("exchange", `merged ${postedProvenTxs.length} POSTed proven buyer offer(s) into the exchange`);
-  }
+  const provenExchange: any = await providers.proofProvider.proveTx(exchangeUnproven);
 
-  // ── Pre-flight: NIGHT and TOKENX must BOTH net to 0 in segment 0 (H1) ──
-  // Checked on the MERGED tx so it covers both SIM legs and POSTed proven offers.
+  // Decode each POSTed buyer offer. Lace (the supported wallet) returns a cryptographically
+  // BOUND offer (pedersen-schnorr); merging is legal after bind (Transaction::merge works at
+  // the bound stage). We bind the operator's exchange side to match, merge every offer in,
+  // then the master pays DUST via a merged dust-only balancing tx (merge-after-bind) and
+  // submits to the node — the buyer never pays DUST.
+  //
+  // A pre-binding offer (only the built-in e2e wallet emits these) is `.bind()`-normalized so
+  // this single path serves it too — there is no separate batcher path.
+  const decoded = postedProvenTxs.map((raw, i) => {
+    const d = decodePostedOffer(raw);
+    emit("exchange", `posted offer #${i}: stage=${d.stage} imbalances=${JSON.stringify(perSegmentImbalances(d.tx, USDMX_COLOR, TOKENX_COLOR))}`);
+    return d;
+  });
+
+  let merged: any = provenExchange.bind();
+  for (const d of decoded) merged = merged.merge(d.stage === "binding" ? d.tx : d.tx.bind());
+  if (decoded.length) emit("exchange", `merged ${decoded.length} POSTed offer(s) into the bound exchange`);
+
   const seg = checkImbalances(merged, SEGMENT, USDMX_COLOR, TOKENX_COLOR);
   emit("exchange", `imbalances(seg 0): USDMx=${seg.a}, TOKENX=${seg.b}`);
   if (seg.a !== 0n) throw new Error(`USDMx does not net to 0 in segment 0 (got ${seg.a})`);
   if (seg.b !== 0n) throw new Error(`TOKENX does not net to 0 in segment 0 (got ${seg.b})`);
 
-  // ── Forward to the balancing batcher (it pays DUST + submits) ──
-  emit("exchange", "combined tx proven; forwarding to the balancing batcher (DUST + submit)…");
-  const blockHash = await submitViaBalancer(merged);
-  emit("exchange", `EXCHANGE SUBMITTED via balancer: ${blockHash}`, { blockHash });
+  // Master pays DUST (merge-after-bind), then submit to the node — mirrors gate.ts settle.
+  // (`master` is the handle resolved at the top of this function.)
+  const mw: any = master.handle.result;
+  await waitForShieldedSync(mw.wallet);
+  const ttl = new Date(Date.now() + 10 * 60_000);
+  const recipe = await mw.wallet.balanceFinalizedTransaction(
+    merged,
+    { shieldedSecretKeys: mw.zswapSecretKeys, dustSecretKey: mw.dustSecretKey },
+    { ttl, tokenKindsToBalance: ["dust"] },
+  );
+  const signed = await mw.wallet.signRecipe(recipe, (p: Uint8Array) => mw.unshieldedKeystore.signData(p));
+  const finalized = await mw.wallet.finalizeRecipe(signed);
+  emit("exchange", "dust-balanced + finalized; submitting to node…");
+  const blockHash = await submitToNode(finalized);
+  emit("exchange", `EXCHANGE SUBMITTED: ${blockHash}`, { blockHash });
   return blockHash;
 }
 
-/** Deserialize a proven, "unbound" buyer offer from POSTed bytes (the markers the
- *  balancing adapter uses for an unbound, proven tx). */
+/** Decode a POSTed buyer offer, detecting its binding stage. A DApp-connector (Lace) offer
+ *  is BOUND ("binding" / pedersen-schnorr); the built-in wallet's is unbound ("pre-binding" /
+ *  embedded-fr). Deserializing at the wrong stage throws on the header tag, so try/catch is a
+ *  reliable detector. */
+export function decodePostedOffer(raw: Uint8Array): { tx: any; stage: "binding" | "pre-binding" } {
+  try {
+    return { tx: (Transaction as any).deserialize("signature", "proof", "binding", raw), stage: "binding" };
+  } catch {
+    return { tx: (Transaction as any).deserialize("signature", "proof", "pre-binding", raw), stage: "pre-binding" };
+  }
+}
+
+/** Back-compat: the pre-binding deserializer (kept for any external importers). */
 export function deserializeProvenBuyerOffer(raw: Uint8Array): any {
   return (Transaction as any).deserialize("signature", "proof", "pre-binding", raw);
+}
+
+/** Per-segment imbalance map for two token colors — diagnostics that reveal which segment
+ *  a wallet's makeIntent placed the buyer legs in (segment 0 must match the exchange mint). */
+function perSegmentImbalances(tx: any, colorA: unknown, colorB: unknown): Record<string, { a: string; b: string }> {
+  const out: Record<string, { a: string; b: string }> = {};
+  for (const seg of [0, 1, 2]) {
+    try {
+      const r = checkImbalances(tx, seg, colorA, colorB);
+      if (r.a !== 0n || r.b !== 0n) out[`seg${seg}`] = { a: r.a.toString(), b: r.b.toString() };
+    } catch {
+      /* segment absent */
+    }
+  }
+  return out;
 }
 
 /**
